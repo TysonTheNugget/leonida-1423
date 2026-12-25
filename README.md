@@ -15,7 +15,7 @@ Status: **Dec 25, 2026 — early test build.** Verified on one retail PS5 (FW 14
 
 There is no official 14.23 build of Leonida yet. This is a community rebase of the official 0.7.1 loader + its embedded menu so it runs on 14.23. Test it, break it, post logs — let's fix the rest together.
 
-Trying another firmware (14.00, 14.10, 14.20, 14.40, 14.42, ...)? See [Enable it on another firmware](#enable-it-on-another-firmware-1400-1410-1420-1440-1442-) — the method we used, with Superbot: https://superbot.gg/invite/4WJ6-H11E-K5NE-VR4N
+Trying another firmware (14.00, 14.10, 14.20, 14.40, 14.42, ...)? See [Enable it on another firmware](#enable-it-on-another-firmware) — the method we used, with Superbot: https://superbot.gg/invite/4WJ6-H11E-K5NE-VR4N
 
 ## Why a tool is needed
 
@@ -67,9 +67,9 @@ Every new game launch gets a new random base. Leave the tool running: it waits f
 
 Useful flags: `--once` (handle the current game and exit), `--force` (send the loader even if a `payload.elf` loader is already running), `--timeout N` (stop after N seconds), `--out path` (where the built loader ELF is written), `--no-log`.
 
-## Enable it on another firmware (14.00, 14.10, 14.20, 14.40, 14.42, ...)
+## Enable it on another firmware
 
-This whole 14.23 port was done by hand, one log line and one crash at a time — and the method works for any other firmware the same way. You need a PS5 with a working jailbreak entry, FTP, a PC, and **Superbot**.
+For 14.00, 14.10, 14.20, 14.40, 14.42 and other firmwares. This whole 14.23 port was done by hand, one log line and one crash at a time — and the method works for any other firmware the same way. You need a PS5 with a working jailbreak entry, FTP, a PC, and **Superbot**.
 
 **Recommended: use Superbot — https://superbot.gg**
 
