@@ -26,6 +26,7 @@ import ftplib
 import hashlib
 import io
 import os
+import re
 import socket
 import struct
 import sys
@@ -41,6 +42,7 @@ ELFLDR_PORT = 9021
 PM_PORT = 8084
 FTP_PORT = 2121
 GAME_BASE = 0x400000
+GTA_TITLE_ID = "PPSA38500"
 DTOR_PATCH = bytes.fromhex("c60701c3")  # mov byte [rdi], 1 ; ret
 DTOR_VAS = (0x91eba10, 0x91ea200)
 
@@ -82,6 +84,22 @@ def proclist(host):
         nm, pid = struct.unpack("<32sI", d[8 + i * 36:8 + i * 36 + 36])
         out.append((pid, nm.split(b"\0")[0].decode("utf-8", "replace")))
     return out
+
+
+def proc_title(host, pid):
+    """Return the title id of a process (e.g. PPSA38500) from ps5debug's process info.
+
+    Every PS5 app/game runs as an "eboot.bin" process, so the name alone cannot tell
+    GTA VI from anything else that happens to be open. Unknown -> None.
+    """
+    try:
+        d = pd(host, 0xBDAA000A, struct.pack("<I", pid), timeout=2.0)
+    except OSError:
+        return None
+    if len(d) < 8 + 120:
+        return None
+    m = re.search(rb"(PPSA\d{5}|CUSA\d{5})", d[8:8 + 184])
+    return m.group(1).decode("ascii") if m else None
 
 
 def maps(host, pid):
@@ -271,8 +289,10 @@ def main(argv=None):
     print("[*] PS5: %s   ps5debug :%d   elfldr :%d" % (host, PROCD_PORT, ELFLDR_PORT))
     deadline = time.time() + a.timeout if a.timeout > 0 else None
     last_pid = None
+    last_other = None
     offline = False
     handled_once = False
+    wait_announced = False
 
     while True:
         if deadline and time.time() > deadline:
@@ -289,7 +309,20 @@ def main(argv=None):
             time.sleep(3)
             continue
 
-        eb = [p for p, n in procs if n == "eboot.bin"]
+        # Every app on the PS5 is an "eboot.bin" process (BlackBox, Overdrive, games...).
+        # Only /system_ex/app/PPSA38500 is GTA VI - ignore every other app so the loader
+        # is never sent to the console (and no notification pops up) when it is not needed.
+        eb = []
+        for p, n in procs:
+            if n != "eboot.bin":
+                continue
+            title = proc_title(host, p)
+            if title is None or title == GTA_TITLE_ID:
+                eb.append(p)
+            elif p != last_other:
+                print("[*] ignoring pid %d: %s (not GTA VI) - only %s is handled"
+                      % (p, title, GTA_TITLE_ID))
+                last_other = p
         pl = [p for p, n in procs if n == "payload.elf"]
 
         if not eb:
@@ -302,7 +335,9 @@ def main(argv=None):
                 if a.once:
                     print("[!] GTA VI (eboot.bin) is not running - start it and re-run, or run without --once to wait")
                     return 1
-                print("[*] waiting for GTA VI (eboot.bin) ... launch the game and load into Story Mode")
+                if not wait_announced:
+                    print("[*] waiting for GTA VI (eboot.bin) ... launch the game and load into Story Mode")
+                    wait_announced = True
             time.sleep(3)
             continue
 

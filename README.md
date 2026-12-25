@@ -60,7 +60,7 @@ On the PC:
 5. Watch the PC: the tool detects the launch, builds the loader for it, sends it (`loader sent to elfldr :9021`), applies the menu-open patches and shows the loader log.
 6. Open the menu in game. On our test console the loader printed **R3 + Right** after loading — a few seconds after "Leonida: Menu v0.7.1 loaded" shows in the log.
 
-Every new game launch gets a new random base. Leave the tool running: it waits for the next launch and handles it automatically (if a GTA VI process is closed, it goes back to waiting). If you start the tool while the game and a loader are already running, it just re-applies the patches — if the menu doesn't load, close GTA VI, make sure the tool is running first, then launch the game again.
+Every new game launch gets a new random base. Leave the tool running: it waits for the next launch and handles it automatically (if a GTA VI process is closed, it goes back to waiting). It only handles **GTA VI (PPSA38500)**: every PS5 app runs as an `eboot.bin` process, so the tool checks the title id first and ignores anything else (BlackBox, Overdrive…) instead of sending the loader to the console. If you start the tool while the game and a loader are already running, it just re-applies the patches — if the menu doesn't load, close GTA VI, make sure the tool is running first, then launch the game again.
 
 Useful flags: `--once` (handle the current game and exit), `--force` (send the loader even if a `payload.elf` loader is already running), `--timeout N` (stop after N seconds), `--out path` (where the built loader ELF is written), `--no-log`.
 
