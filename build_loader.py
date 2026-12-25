@@ -118,9 +118,99 @@ def build(slide, bypass_filter=True, out=None, bypass_fingerprint=False, skip_an
     MENU_INFO.update(_menu_seal_fix(d))
     MENU_INFO.update(_menu_testflag_fix(d))
     counts["menu"] = MENU_INFO
+    counts["vipatch"] = _vi_patch_rebase(d, slide)
     data=bytes(d)
     if out: open(out,"wb").write(data)
     return data, counts
+
+# --- VI-Patches (menu Misc -> VI-Patches): the loader carries 22 patch descriptors in its own
+# .data.rel.ro table (VA 0x99d510, 0x30 bytes each: name ptr, count, pad, records ptr). Every record is
+# 0x20 bytes: {u64 game address, u32 size, pad, u64 a, u64 b}. The game addresses are 13.60-layout
+# (e.g. skip intro logos 0x4877f43 / 0x4877f50, no clothing 0x9369580..., close game fix 0x69743b2,
+# weather fix 0x18e7406). They never got +slide, so the loader's code-patch helper 0x156c0 (whose valid
+# range we already slid to 0x401000+slide..0x936c000+slide) refused every write -> "VI-Patches saved
+# patch X: write FAILED" and none of the VI-Patches did anything on 14.23. Slide the target address of
+# every game-address record here. (2026-12-25 16:1x, user toggled Skip intro logos + No clothing.)
+VI_PATCH_TBL_VA = 0x99d510
+VI_PATCH_N = 22
+VI_PATCH_ENTRY = 0x30
+VI_PATCH_REC = 0x20
+VI_PATCH_TOTAL_GAME_RECORDS = 129
+LOADER_VA_TO_FILE = 0x4000   # loader sections: file offset = VA + 0x4000
+
+
+def _loader_relocs(d):
+    """R_X86_64_RELATIVE relocations (r_offset -> addend) of the official loader ELF."""
+    e_shoff = struct.unpack_from("<Q", d, 0x28)[0]
+    e_shentsize, e_shnum, e_shstrndx = struct.unpack_from("<HHH", d, 0x3A)
+    shs = [struct.unpack_from("<IIQQQQIIQQ", d, e_shoff + i * e_shentsize) for i in range(e_shnum)]
+    shstr_off = shs[e_shstrndx][4]
+
+    def nm(off):
+        a = shstr_off + off
+        return d[a:a + d[a:].index(0)].decode("latin1")
+
+    rel = {}
+    for s in shs:
+        if nm(s[0]) == ".rela.dyn":
+            for i in range(0, s[5], 24):
+                r_off, r_info, r_add = struct.unpack_from("<QQq", d, s[4] + i)
+                if (r_info & 0xFFFFFFFF) == 8:
+                    rel[r_off] = r_add
+    return rel
+
+
+def vi_patch_groups(src_d=None):
+    """Return the 22 VI-Patch groups as [index] -> list of (game_va, new_bytes, old_bytes).
+    new_bytes = the 0x18-field blob (p2, written to the game), old_bytes = the 0x10-field blob (p1).
+    Addresses are 13.60-layout: add the launch slide before writing to the game."""
+    d = bytes(src_d) if src_d is not None else _load_src()
+    rel = _loader_relocs(d)
+    groups = []
+    for i in range(VI_PATCH_N):
+        ent = VI_PATCH_TBL_VA + i * VI_PATCH_ENTRY
+        cnt = struct.unpack_from("<I", d, ent + 8 + LOADER_VA_TO_FILE)[0]
+        recs = rel.get(ent + 0x10)
+        g = []
+        for j in range(cnt):
+            fo = recs + j * VI_PATCH_REC + LOADER_VA_TO_FILE
+            addr, sz = struct.unpack_from("<QI", d, fo)
+            p1 = rel.get(recs + j * VI_PATCH_REC + 0x10, 0)
+            p2 = rel.get(recs + j * VI_PATCH_REC + 0x18, 0)
+            old = d[p1 + LOADER_VA_TO_FILE:p1 + LOADER_VA_TO_FILE + sz] if p1 else None
+            new = d[p2 + LOADER_VA_TO_FILE:p2 + LOADER_VA_TO_FILE + sz] if p2 else None
+            g.append((addr, new, old))
+        groups.append(g)
+    return groups
+
+
+def vi_patch_rebase_count(slide):
+    d = _load_src()
+    counts = _vi_patch_rebase(d, slide)
+    return counts
+
+
+def _vi_patch_rebase(d, slide):
+    rel = _loader_relocs(d)
+    n = 0
+    for i in range(VI_PATCH_N):
+        ent = VI_PATCH_TBL_VA + i * VI_PATCH_ENTRY
+        cnt = struct.unpack_from("<I", d, ent + 8 + LOADER_VA_TO_FILE)[0]
+        recs = rel.get(ent + 0x10)
+        if not recs or cnt == 0:
+            raise AssertionError(("vi-patch descriptor", i, hex(ent), cnt, recs))
+        for j in range(cnt):
+            fo = recs + j * VI_PATCH_REC + LOADER_VA_TO_FILE
+            addr, sz = struct.unpack_from("<QI", d, fo)
+            if 0x400000 <= addr <= 0x936c000:
+                if addr + sz > 0x936c000:
+                    raise AssertionError(("vi-patch record out of image", hex(addr), hex(sz)))
+                struct.pack_into("<Q", d, fo, (addr + slide) & 0xFFFFFFFFFFFFFFFF)
+                n += 1
+    if n != VI_PATCH_TOTAL_GAME_RECORDS:
+        raise AssertionError(("vi-patch game record count", n))
+    return {"vi_patch_addrs": n}
+
 
 # ---------------- embedded menu ELF rebase (14.23 ASLR game base) ----------------
 # The loader carries the Leonida Menu as an embedded ELF (file offset 0xa6b160, code VA 0 == off+0x1000).

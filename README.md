@@ -9,6 +9,7 @@ Status: **Dec 25, 2026 — early test build.** Verified on one retail PS5 (FW 14
 - Leonida Menu v0.7.1 loads in Story Mode and its pages open (Teleport, Player Model, View & Camera, ...)
 - Teleport to waypoint works
 - Free cam / Top-down / Wardrobe / Orbit cam now pass the camera checks (no more "the game refused the camera")
+- VI-Patches (Misc → VI-Patches) now apply: No clothing (incl. the Down + R3 hotkey), Weather fix, Close game fix work; Skip intro logos, resolution/preset/ultrawide are written by the tool as soon as the game starts (keep the tool running before you launch GTA VI)
 - some actions still answer "Needs loader update" (see Known issues)
 
 There is no official 14.23 build of Leonida yet. This is a community rebase of the official 0.7.1 loader + its embedded menu so it runs on 14.23. Test it, break it, post logs — let's fix the rest together.
@@ -78,6 +79,7 @@ Useful flags: `--once` (handle the current game and exit), `--force` (send the l
 
 - **"Needs loader update"** on actions such as Model Changer / Model Swap / Animals. The menu checks for a capability block (magic `HDT1`) in shared memory before allowing those actions; on 14.23 that lookup misses. **Open.**
 - **Free cam etc.** — the camera checks now pass (the "game refused the camera" error is gone), but please confirm whether the camera actually move/go back to normal on your console and report.
+- **VI-Patches that say "(restart)"** — the menu's Skip intro logos / Resolution / PS5 Pro preset / Ultrawide. The loader only applies them when it is already running before GTA VI starts, so the tool now write the enabled ones into the game itself right when the new process appears. Launch GTA VI only after the tool is running (`python leonida1423.py --ps5 <ip>`), otherwise they wait for the next start. No clothing works without a restart (toggle it with Down + R3 in game).
 - Only tested with **PPSA38500 v01.002.001**. Other GTA VI versions/title IDs (PPSA01547, PPSA29660) are untested.
 - Loader is built per game launch; after restarting GTA VI the menu needs the tool running again.
 - Reboot / Rest Mode: the tool doesn't replace the jailbreak chain; re-run ElNino + kstuff + ps5debug as usual after a reboot.

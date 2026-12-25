@@ -34,7 +34,7 @@ import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-from build_loader import build  # noqa: E402
+from build_loader import build, vi_patch_groups  # noqa: E402
 
 PROCD_PORT = 744
 ELFLDR_PORT = 9021
@@ -172,6 +172,53 @@ def patch_menu_open(host, pid, slide):
         print("[*] menu-open patch @ %#x: %s" % (va + slide, "ok" if ok else "FAILED"))
 
 
+# VI-Patches marked "(restart)" in the menu (resolution 1080p/720p, PS5 Pro preset, ultrawide,
+# skip intro logos) are applied by the loader only when it is already running before GTA VI starts.
+# This tool only learns the launch base after GTA VI appears, so those writes were never done
+# ("skip intro logos" did nothing on 14.23). Apply them from the PC as soon as the new process is
+# seen, before building/sending the loader. Indices are the loader's VI-Patch table order.
+VIPATCH_RESTART_IDX = (14, 15, 16, 17, 18, 19, 20)
+_VIPATCH_GROUPS = None
+
+
+def read_vipatch_mask(host):
+    try:
+        f = ftplib.FTP()
+        f.connect(host, FTP_PORT, timeout=5)
+        f.login()
+        b = io.BytesIO()
+        f.retrbinary("RETR /data/leonida/config/vipatch.cfg", b.write)
+        f.quit()
+        s = b.getvalue().decode("ascii", "replace").strip()
+        return int(s, 16) if s else 0
+    except Exception:
+        return None
+
+
+def apply_restart_vipatches(host, pid, slide):
+    """Write the enabled "(restart)" VI-Patches into the just-launched game (before the loader)."""
+    global _VIPATCH_GROUPS
+    mask = read_vipatch_mask(host)
+    if not mask:
+        return []
+    if _VIPATCH_GROUPS is None:
+        _VIPATCH_GROUPS = vi_patch_groups()
+    done = []
+    for i in VIPATCH_RESTART_IDX:
+        if not (mask & (1 << i)):
+            continue
+        ok = 0
+        total = 0
+        for addr, new, _old in _VIPATCH_GROUPS[i]:
+            if not new:
+                continue
+            total += 1
+            if writemem(host, pid, addr + slide, new):
+                ok += 1
+        done.append((i, ok, total))
+    return done
+
+
 def attach(host, pid, out_path, show_log=True):
     base = find_base(host, pid)
     if base is None:
@@ -182,6 +229,13 @@ def attach(host, pid, out_path, show_log=True):
         print("[!] unexpected game base %#x (slide %#x)" % (base, slide))
         return False
     print("[*] GTA VI pid %d: base %#x, slide %#x" % (pid, base, slide))
+    try:
+        early = apply_restart_vipatches(host, pid, slide)
+        if early:
+            print("[*] restart VI-patches applied early: " + ", ".join(
+                "idx %d %d/%d" % d for d in early))
+    except Exception as e:
+        print("[!] early VI-patches failed: %s" % e)
     t0 = time.time()
     data, _ = build(slide, True, out_path)
     print("[*] loader built for this launch: %s (%d bytes, sha256 %s) in %.1fs"
