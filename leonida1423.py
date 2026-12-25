@@ -239,7 +239,7 @@ def main(argv=None):
             time.sleep(2)
             continue
 
-        if pl and not a.force and last_pid is None:
+        if pl and not a.force and not handled_once and last_pid is None:
             base = find_base(host, pid)
             slide = (base - GAME_BASE) if base is not None else 0
             print("[*] GTA VI pid %d and a loader (payload.elf pid %d) are already running." % (pid, pl[0]))
@@ -254,7 +254,7 @@ def main(argv=None):
             time.sleep(2)
             continue
 
-        if pl and last_pid is not None:
+        if pl:
             ok, msg = pm_kill(host, pl[0])
             print("[*] old loader pid %d: %s" % (pl[0], "stopped via Payload Manager" if ok else "could not stop (%s), continuing anyway" % msg))
             time.sleep(1)
