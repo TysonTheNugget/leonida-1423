@@ -1,0 +1,384 @@
+"""Leonida Menu v0.7.1 loader -> PS5 firmware 14.23 patch pipeline.
+
+Takes the official, unmodified LeonidaLoader_v0.7.1.elf (AlexZero / goodfeelings.cc)
+and produces a loader ELF rebased for a given GTA VI load address (the game gets a
+new random base on every launch on 14.23, so a loader has to be built per launch).
+
+    python build_loader.py <slide-hex> [out.elf]
+
+`build(slide)` is imported by leonida1423.py.
+"""
+import os, struct, sys, io, hashlib
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+SRC = os.path.join(HERE, "LeonidaLoader_v0.7.1.elf")
+SRC_SHA256 = "c9742632003c7fa05a2c5fd17c2bd7265b35b3653144b91c15c639babd41abbc"
+
+# Official 0.7.1 loader only accepts firmware 0x13600000 / 13.60 offsets in its startup
+# (11 bytes, 6 hunks, file offsets 0x630b..0x635e). Make it run on FW 14.23 before the
+# per-launch rebase. Applying these to the unmodified official ELF gives exactly the
+# file hardware-tested as LeonidaLoader_v0.7.1_1423.elf.
+FW1423_HUNKS = [
+    (0x630b, bytes.fromhex("6013"), bytes.fromhex("2314")),
+    (0x631b, bytes.fromhex("34"), bytes.fromhex("32")),
+    (0x632a, bytes.fromhex("809e8c"), bytes.fromhex("a09e8d")),
+    (0x633c, bytes.fromhex("c0d9"), bytes.fromhex("40da")),
+    (0x634e, bytes.fromhex("14"), bytes.fromhex("15")),
+    (0x635c, bytes.fromhex("288209"), bytes.fromhex("78880a")),
+]
+
+
+def _apply_fw1423(d):
+    """Turn the official 0.7.1 loader into the 14.23 base build (in place)."""
+    for off, old, new in FW1423_HUNKS:
+        cur = bytes(d[off:off + len(old)])
+        if cur != old:
+            raise AssertionError(("loader firmware patch mismatch", hex(off), cur.hex(), old.hex()))
+        d[off:off + len(new)] = new
+
+
+def _load_src():
+    raw = open(SRC, "rb").read()
+    h = hashlib.sha256(raw).hexdigest()
+    if h != SRC_SHA256:
+        raise SystemExit("LeonidaLoader_v0.7.1.elf: sha256 %s != expected %s (need the official v0.7.1 loader)" % (h, SRC_SHA256))
+    return bytearray(raw)
+
+ANCHORS=[0xa7eaa00,0xb3ad5f0,0xe0dbcb0,0x9367890,0x401050,0xebc7e80,0xa7ea780,0xa6caff0,0xa7df5a0,0x707c1fb,0xe7be220,0xe086f00,0xebc7e98,0xeb6f4d0,0x153c28c,0x9369717,0xc7757fc,0xb3a9500,0xb3b1b18,0xc775800,0xe465fc8,0x936be10,0xebbbb08,0x1b53b30,0x90f0c10,0x707c200,
+         # menu code-hook caves + patch sites (code immediates + data table 0x9a0e90) - missed in the first rebase
+         0x936b800,0x1337550,0x936b860,0x133e44b,0x936b890,0x15680d0,0x936b8e0,0x9514d1,0x936ba40,0x1a33dc9,
+         0x936ba80,0x5de7c72,0x936bb00,0x707df70,0x936bb30,0x1991470,0x936bb60,0x71604f0,0x936bc40,0x6ed3f1a,
+         0x936bc90,0x6ed695a,0x936b9f0,0x820230,0x936b9a0,0x30487f0,0x936bce0,0x6ea5002,0x936b600,0x85facc1,
+         # 60 FPS patch sites (data table 0x9a11d0) + other code-patch targets in the loader .text
+         0x4373e51,0x44d2be1,0x4373ef3,0x45ec831,0x48a326e,0x48a3288,0x891c81e,0x891c838,0x892228c,0x89222a7]
+HOOK_REC_FILE=0x9a0e90   # 13 records x 0x40: +0x08 cave VA, +0x20 patch-site VA
+FPS_TAB_FILE=0x9a11d0    # 4 records x 0x20: +0x00 site VA
+# rodata signature table used by the game-detection loop (VA 0x99d3e0, 6 rows x 24 bytes: {u64 addr, u32 size, u32 pad, u64 0})
+TABLE_6_VA=0x99d3e0
+TABLE_6_ORIG=[0x401050,0x707c1d0,0xa6cafe8,0xa6caff8,0xa7df598,0xa7df5a8]
+def build(slide, bypass_filter=True, out=None, bypass_fingerprint=False, skip_anchor_loop=True):
+    d=_load_src()
+    _apply_fw1423(d)
+    counts={}
+    for i,orig in enumerate(TABLE_6_ORIG):
+        fo=TABLE_6_VA+0x4000+i*24
+        assert struct.unpack_from("<Q",d,fo)[0]==orig, (hex(fo), hex(orig))
+        struct.pack_into("<Q",d,fo,(orig+slide)&0xFFFFFFFFFFFFFFFF)
+    for v in ANCHORS:
+        pat=struct.pack("<I",v); pos=0; n=0
+        while True:
+            i=d.find(pat,pos,0x8efb90)
+            if i<0: break
+            d[i:i+4]=struct.pack("<I",(v+slide)&0xFFFFFFFF); pos=i+4; n+=1
+        counts[v]=n
+    # data tables holding 13.60 game addresses: slide them too (menu code-hook records + 60 FPS sites)
+    for i in range(13):
+        o = HOOK_REC_FILE + i * 0x40
+        for off in (0x08, 0x20):
+            v = struct.unpack_from("<Q", d, o + off)[0]
+            if 0x400000 <= v < 0xebc8000:
+                struct.pack_into("<Q", d, o + off, (v + slide) & 0xFFFFFFFFFFFFFFFF)
+    for i in range(4):
+        o = FPS_TAB_FILE + i * 0x20
+        v = struct.unpack_from("<Q", d, o)[0]
+        if 0x400000 <= v < 0xebc8000:
+            struct.pack_into("<Q", d, o, (v + slide) & 0xFFFFFFFFFFFFFFFF)
+    # 0xf5ce: mov ecx, 0x401043 - trampoline jmp target constant (0x401050-0xd) also needs the slide
+    assert d[0x135ce]==0xb9 and struct.unpack_from("<I",d,0x135cf)[0]==0x401043, (hex(d[0x135ce]), d[0x135cf:0x135d3].hex())
+    struct.pack_into("<I",d,0x135cf,(0x401043+slide)&0xFFFFFFFF)
+    assert d[0x10f46:0x10f4a]==struct.pack("<I",0xf0000000), d[0x10f46:0x10f4a].hex()
+    d[0x10f46:0x10f4a]=struct.pack("<I",(-(0x10000000+slide))&0xFFFFFFFF)
+
+    # 0x156c0 code-patch helper has un-slid image bounds (0x401000 .. 0x936c000):
+    # on 14.23 (base 0x3e0bc000) every game address is above 0x936c000 -> 'script hook write failed'
+    assert struct.unpack_from("<I", d, 0x156ee + 0x4000)[0] == 0x401000, hex(struct.unpack_from("<I", d, 0x156ee + 0x4000)[0])
+    assert struct.unpack_from("<I", d, 0x156fd + 0x4000)[0] == 0x936c000, hex(struct.unpack_from("<I", d, 0x156fd + 0x4000)[0])
+    struct.pack_into("<I", d, 0x156ee + 0x4000, (0x401000 + slide) & 0xFFFFFFFF)
+    struct.pack_into("<I", d, 0x156fd + 0x4000, (0x936c000 + slide) & 0xFFFFFFFF)
+    if bypass_filter:
+        # 0x15d13 test rax,rax (48 85 c0); 0x15d16 je 0x15e10 (0f 84 f4 00 00 00)
+        assert d[0x15d13:0x15d1c]==bytes.fromhex("4885c00f84f4000000"), d[0x15d13:0x15d1c].hex()
+        d[0x15d16:0x15d1c]=b"\x90"*6
+    if bypass_fingerprint:
+        # 0xcca3 test ecx,ecx (85 c9); 0xcca5 jne 0xcae0 (0f 85 35 fe ff ff) -> jmp 0xcae0
+        assert d[0x10ca3:0x10cab]==bytes.fromhex("85c90f8535feffff"), d[0x10ca3:0x10cab].hex()
+        d[0x10ca3:0x10cab]=bytes.fromhex("e938000000909090")
+    if skip_anchor_loop:
+        # 0xcaf7 lea r13,[r12+r12*2] (4f 8d 2c 64); ... -> jmp 0xcdc9 (skip the 6-region fingerprint loop)
+        assert d[0x10af7:0x10aff]==bytes.fromhex("4f8d2c64488d05de"), d[0x10af7:0x10aff].hex()
+        d[0x10af7:0x10aff]=bytes.fromhex("e9cd020000909090")
+    # E-31 self-integrity gate (VA 0xe18e, file 0x1218e): the loader SHA-256s the embedded menu ELF
+    # (file 0xa6b160..0xc03328) and requires it to match a signed digest (constant 0xa514d0 + .leonida_tag).
+    # Our menu rebase changes those bytes, so bypass it: test eax,eax ; je 0xe1b6  ->  jmp 0xe1b6
+    assert d[0x1218e:0x12192] == bytes.fromhex("85c07424"), d[0x1218e:0x12192].hex()
+    d[0x12190] = 0xEB
+    MENU_INFO = _menu_rebase(d, slide)
+    MENU_INFO.update(_menu_data_rebase(d, slide))
+    MENU_INFO.update(_menu_resolver_slide(d, slide))
+    MENU_INFO.update(_menu_seal_fix(d))
+    MENU_INFO.update(_menu_testflag_fix(d))
+    counts["menu"] = MENU_INFO
+    data=bytes(d)
+    if out: open(out,"wb").write(data)
+    return data, counts
+
+# ---------------- embedded menu ELF rebase (14.23 ASLR game base) ----------------
+# The loader carries the Leonida Menu as an embedded ELF (file offset 0xa6b160, code VA 0 == off+0x1000).
+# Its game addresses were linked for a game image at 0x400000. On 14.23 the game image base is random
+# (base = 0x400000 + slide): every absolute game address in the menu .text needs +slide, and the call
+# wrapper at 0x88acd (id + 0x400000 -> game address) needs 0x400000 replaced by the real game base.
+MENU_OFF = 0xa6b160
+MENU_TEXT_OFF = MENU_OFF + 0x1000
+MENU_TEXT_SIZE = 0x10ec1d
+MENU_WRAPPER = 0x88acd
+MENU_WRAPPER_BASE_SITE = 0x88b36
+MENU_RESOLVER = 0x89179   # second id-resolver: [rdi ^ key] table lookup (crash rip 0x920048918d)
+MENU_MAX_IMG = 0xebc8000  # upper bound of the 13.60 game image (checked by menu code); above = constants
+# Instructions whose immediate is a 32-bit script-name hash, not a game address (the generic slide range
+# 0x400000..0xebc8000 overlaps joaat hashes). 0xd8c28: mov qword [rbp-0xa0], 0x19286a9 - the camera script
+# hash passed to game native 0x6b1bc70; sliding it to 0x4b74c6a9 made the lookup fail -> invalid handle ->
+# "The game refused the camera" (2026-12-25 03:53). Confirmed in the game's live script hash table.
+MENU_HASH_KEEP = {0xd8c28}
+MENU_CONSTS = {0xffffff, 0xfffffff, 0x1000193, 0x4000080, 0x4000081, 0xbed83b, 0xfff000, 0x1fffff0,
+               0x420000, 0x460000, 0x490000, 0x4a0000, 0x4b0000, 0x4f0000, 0x510000, 0x520000, 0x540000,
+               0xff0000, 0x7fe0000, 0x1000000, 0x2480000, 0x500000, 0x4000000, 0x8000000, 0xfc00001}
+
+def _wrapper_id_insns(insns):
+    """mov/lea edi/rdi,<id> instructions whose value is passed to an id-resolver helper (0x88acd wrapper,
+    0x89179 xor-key table lookup). Ids are 13.60-layout offsets the helper adds the base to, so they must stay un-slid.
+    The wrapper (0x88b2b) computes rax = id xor key + game_base and calls it, so the id must stay un-slid.
+    Direct callers were caught before; the ones routed through wrapper thunks (0x89247, 0x8927b, ...) were slid
+    by +slide and double-added the base (crash rip 0x789741d0 on 14.23, 2026-12-25)."""
+    from capstone.x86_const import X86_OP_IMM, X86_OP_REG, X86_OP_MEM
+    addr2idx = {ins.address: k for k, ins in enumerate(insns)}
+    callers = {}
+    for ins in insns:
+        if ins.mnemonic in ("call", "jmp") and ins.operands and ins.operands[0].type == X86_OP_IMM:
+            callers.setdefault(ins.operands[0].imm, []).append(ins.address)
+    thunks = {MENU_WRAPPER, MENU_RESOLVER}
+    changed = True
+    while changed:
+        changed = False
+        for tgt in list(callers):
+            if tgt in thunks or tgt not in addr2idx:
+                continue
+            idx = addr2idx[tgt]
+            blk = insns[idx:idx + 24]
+            for j in blk:
+                if j.mnemonic in ("call", "jmp") and j.operands and j.operands[0].type == X86_OP_IMM and j.operands[0].imm in thunks:
+                    ok = True
+                    for k in blk:
+                        if k.address >= j.address:
+                            break
+                        if k.mnemonic == "ret":
+                            break
+                        if k.operands and k.operands[0].type == X86_OP_REG and k.reg_name(k.operands[0].reg) in ("rdi", "edi") and (k.mnemonic.startswith("mov") or k.mnemonic in ("xor", "lea")):
+                            ok = False
+                    if ok:
+                        thunks.add(tgt); changed = True
+                    break
+                if j.mnemonic == "ret":
+                    break
+    ids = set()
+    for t in thunks:
+        for a in callers.get(t, []):
+            idx = addr2idx[a]
+            for k in range(idx - 1, max(0, idx - 60), -1):
+                i = insns[k]
+                if i.mnemonic in ("ret", "jmp") or i.mnemonic.startswith("call"):
+                    break
+                if i.operands and i.operands[0].type == X86_OP_REG and i.reg_name(i.operands[0].reg) in ("edi", "rdi"):
+                    if i.mnemonic == "mov" and len(i.operands) > 1 and i.operands[1].type == X86_OP_IMM:
+                        ids.add(i.address)
+                    elif i.mnemonic == "lea" and len(i.operands) > 1 and i.operands[1].type == X86_OP_MEM:
+                        disp = i.operands[1].mem.disp & 0xFFFFFFFF
+                        if 0x400000 <= disp < MENU_MAX_IMG:
+                            ids.add(i.address)
+                    break
+    return ids
+
+def _menu_rebase(d, slide):
+    from capstone import Cs, CS_ARCH_X86, CS_MODE_64
+    from capstone.x86_const import X86_OP_IMM, X86_OP_MEM, X86_OP_REG, X86_REG_RIP
+    code = bytes(d[MENU_TEXT_OFF:MENU_TEXT_OFF + MENU_TEXT_SIZE])
+    md = Cs(CS_ARCH_X86, CS_MODE_64); md.detail = True
+    insns = list(md.disasm(code, 0))
+    # instruction addresses of every mov edi/rdi,<id> that feed the 0x88acd wrapper (directly or through its
+    # thunks): ids are game offsets - the wrapper adds the 14.23 base itself - so they must NOT get +slide.
+    id_insns = _wrapper_id_insns(insns)
+    patched = 0
+    for ins in insns:
+        if ins.address in MENU_HASH_KEEP:
+            continue
+        for op in ins.operands:
+            neg = False
+            if op.type == X86_OP_IMM:
+                v = op.imm & 0xFFFFFFFFFFFFFFFF
+                if not (0x400000 <= v < 0x10000000):
+                    continue
+                if ins.address in id_insns:
+                    continue
+                foff = MENU_TEXT_OFF + ins.address + ins.imm_offset
+                sz = ins.imm_size
+            elif op.type == X86_OP_MEM and op.mem.base != X86_REG_RIP:
+                # negative disp32 = old-layout bound subtracted from a pointer, e.g. the menu camera
+                # check "lea rax,[rdx - 0x936c000]; cmp rax, 0x1623fff" (0x400000+0x8f6c000, the end of
+                # the 13.60 image segment). Slide the magnitude; the cmp width stays. 2026-12-25.
+                neg = op.mem.disp < 0
+                v = ((-op.mem.disp) if neg else op.mem.disp) & 0xFFFFFFFFFFFFFFFF
+                if not (0x400000 <= v < 0x10000000):
+                    continue
+                foff = MENU_TEXT_OFF + ins.address + ins.disp_offset
+                sz = ins.disp_size
+                if sz == 2 and v >= 0x10000:
+                    sz = 4  # capstone reports the operand size (2) for 66-prefixed cmp word [abs32], imm8
+            else:
+                continue
+            if v in MENU_CONSTS or v > MENU_MAX_IMG:
+                continue
+            if sz != 4:
+                raise AssertionError((hex(ins.address), ins.mnemonic, ins.op_str, sz))
+            cur = struct.unpack_from("<I", d, foff)[0]
+            if neg:
+                if cur != ((-v) & 0xFFFFFFFF):
+                    raise AssertionError((hex(foff), hex(cur), hex(-v)))
+                if v + slide >= 0x80000000:
+                    raise AssertionError(("neg disp slide overflow", hex(v), hex(slide)))
+                struct.pack_into("<I", d, foff, (-(v + slide)) & 0xFFFFFFFF)
+            else:
+                if cur != (v & 0xFFFFFFFF):
+                    raise AssertionError((hex(foff), hex(cur), hex(v)))
+                struct.pack_into("<I", d, foff, (v + slide) & 0xFFFFFFFF)
+            patched += 1
+    base = (0x400000 + slide) & 0xFFFFFFFF
+    cur = struct.unpack_from("<I", d, MENU_TEXT_OFF + MENU_WRAPPER_BASE_SITE + 2)[0]
+    if cur != base:
+        raise AssertionError(("wrapper base not slid to base", hex(cur), hex(base)))
+    return {"menu_patches": patched, "menu_ids": len(id_insns)}
+
+# --- menu static-data game pointers (not code): the 00:33 crash was menu 0xa5d7 dereferencing
+# table 0x165970 -> 0xdb96d10 (a 13.60 address that never got +slide). These tables live in the
+# menu's .data.rel.ro / .rodata; the hash/id constants that share the same numeric range must NOT be slid.
+MENU_DATA_QWORDS = {
+    0x165970: 0xdb96d10, 0x165978: 0xdb96d14, 0x165980: 0xdb96d4c,   # read at 0xa5c2 (crash site)
+    0x166290: 0xa78d3b8, 0x166298: 0xa78d418, 0x1662a0: 0xa78d4d8,   # pointer table compared at 0xc05f3
+    0x168cf0: 0x6d9aa50, 0x168cf8: 0x6d9ab30, 0x168d00: 0x6da1600,   # indexed at 0x67945
+    0x12eea0: 0x6d94ae0, 0x12eea8: 0x6d921c0, 0x12eeb0: 0x6d9b0c0, 0x12eeb8: 0x6d9d9a0,  # table at 0x67798
+    0x12f1a0: 0xe086f00, 0x12f1a8: 0xe7be220, 0x12f1b0: 0xafab49c, 0x12f1b8: 0xafab4a0,  # table at 0x7150c
+    0x15eff0: 0x41f230, 0x15eff8: 0xa2f170, 0x15f000: 0x4788d0, 0x15f008: 0x4226d0, 0x15f010: 0x4789c0,  # fn table at 0xafce4
+}
+MENU_DATA_DWORDS = {
+    # vehicle handling field addresses (record = name ptr, dword game ptr, flags): 0x111608..0x1116e8
+    0x111608: 0xa6b2630, 0x111628: 0xa6b25b0, 0x111648: 0xa6b25b0, 0x111668: 0xa6b25b0, 0x111688: 0xa6b25b0,
+    0x1116a8: 0xa6b2530, 0x1116c8: 0xa6b25f0, 0x1116e8: 0xa6b25b0,
+    # 12-byte records indexed at 0x5856f (5 entries)
+    0x167570: 0xa6b25b0, 0x16757c: 0xa6b25b0, 0x167588: 0xa6b2530, 0x167594: 0xa6b2630, 0x1675a0: 0xa6b2570,
+}
+
+
+# --- resolver pre-init guard: 0x89179 does rdx = rdi ^ key (key qword at 0x199b50), rax = [rdx].
+# Before menu init the key is 0, so a hook firing early (OnAcquire 0x6f23f -> 0x7617b -> ... -> 0xe4d59
+# -> thunk 0xb6fb4 -> 0x89179 with id 0xe0ec6c0) read [0xe0ec6c0] -> SIGSEGV at rip 0x920048918d
+# (crashes 00:56 / 01:00). Guard: key == 0 -> return 0 (callers already handle a null result).
+MENU_RESOLVER_VA = 0x89179
+MENU_RESOLVER_KEY = 0x199b50
+MENU_RESOLVER_CAVE = 0x193d00  # unused 896-byte zero gap between .rodata (0x193c80) and .dynamic (0x194000); whole image is mapped RWX
+MENU_RESOLVER_RESUME = 0x89183  # movabs rcx, 0xffff800000000000
+
+def _menu_resolver_slide(d, slide):
+    """Resolver 0x89179 does rdx = rdi ^ key; rax = [rdx]. On the unmodified 13.60 menu the key is 0
+    and rdi is a 13.60-layout address. Our 14.23 rebase slid every other id, so the resolver ids stay
+    13.60-layout and the resolver must add the slide itself (same as the 0x88acd wrapper adds the base).
+    The old key==0 guard is not enough: the menu's key-init routine (0x6f5e7) SHA-256s its data blob
+    (0x12cec0, 0x66dc bytes) and our slid data tables inside the blob change that hash -> the key became
+    a random 64-bit value per run (crashes 01:13/01:25/01:28 at rip 0x920048918d). The key is only read
+    at 0x88b2b (wrapper xor) and 0x8917c (resolver xor), so bypass both: NOP the wrapper xor and make
+    the resolver add the slide instead."""
+    assert slide < 0x80000000
+    entry = MENU_OFF + 0x1000 + MENU_RESOLVER_VA
+    orig = d[entry:entry + 10]
+    assert bytes(orig) == bytes.fromhex("4889fa483315cd091100"), bytes(orig).hex()
+    c = MENU_RESOLVER_CAVE
+    cave_fo = MENU_OFF + 0x1000 + c
+    assert all(b == 0 for b in d[cave_fo:cave_fo + 64]), d[cave_fo:cave_fo + 32].hex()
+    cave = bytearray()
+    cave += bytes.fromhex("4889fa")                                  # mov rdx, rdi
+    cave += bytes.fromhex("4881c2") + struct.pack("<i", slide)       # add rdx, slide (sign-ext imm32)
+    cave += b"\xe9" + struct.pack("<i", MENU_RESOLVER_RESUME - (c + 15))  # jmp 0x89183
+    assert len(cave) == 15
+    d[cave_fo:cave_fo + 15] = cave
+    # entry: jmp cave ; nops
+    jmp = b"\xe9" + struct.pack("<i", c - (MENU_RESOLVER_VA + 5)) + b"\x90" * 5
+    d[entry:entry + 10] = jmp
+    # wrapper 0x88b2b: xor rax, qword ptr [rip + ...]  -> nops (key ignored)
+    wz = MENU_OFF + 0x1000 + 0x88b2b
+    assert d[wz:wz + 7] == bytes.fromhex("4833051e101100"), d[wz:wz + 7].hex()
+    d[wz:wz + 7] = b"\x90" * 7
+    return {"resolver_slide": 1, "wrapper_nokey": 1}
+
+def _menu_data_rebase(d, slide):
+    n = 0
+    for va, orig in MENU_DATA_QWORDS.items():
+        fo = MENU_OFF + 0x1000 + va
+        cur = struct.unpack_from("<Q", d, fo)[0]
+        if cur != orig:
+            raise AssertionError(("menu data qword", hex(va), hex(cur), hex(orig)))
+        struct.pack_into("<Q", d, fo, (orig + slide) & 0xFFFFFFFFFFFFFFFF)
+        n += 1
+    for va, orig in MENU_DATA_DWORDS.items():
+        fo = MENU_OFF + 0x1000 + va
+        cur = struct.unpack_from("<I", d, fo)[0]
+        if cur != orig:
+            raise AssertionError(("menu data dword", hex(va), hex(cur), hex(orig)))
+        struct.pack_into("<I", d, fo, (orig + slide) & 0xFFFFFFFF)
+        n += 1
+    return {"menu_data_slots": n}
+
+
+# --- SEAL self-check (the 03:14 "This copy of Leonida was modified" notice): the menu SHA-256-hashes its own
+# data blob (0x12cec0, 0x66dc0) -> 32-byte key at 0x199c20, compares it with SEAL+8 (0x196ba0), then decrypts
+# the 0x70-byte string table at 0x195058 with a sha256(key + u32le(block) + u32le(0x4c5a4b31)) keystream and
+# requires FNV-1a == 0x87569d75. Our slid data tables change the blob hash, so: point SEAL+8 at the new digest
+# and re-encrypt the string table with the new key so it still decodes to the original strings.
+MENU_SEAL_OFF = 0x195050      # {u32 blob_off, u32 blob_len}
+MENU_SEAL_DIGEST = 0x196ba0   # SEAL+8: expected sha256 of the blob
+MENU_SEAL_BLOB = 0x195058
+MENU_SEAL_FNV = 0x87569d75
+MENU_SEAL_PLAIN = bytes.fromhex(
+    "4d61646520427920416c65785a65726f0068747470733a2f2f676f6f646665656c696e67732e6363003c7020616c69676e3d2200223e3c666f6e7420666163653d2224666f6e7400222073697a653d22002220636f6c6f723d2200223e003c2f666f6e743e3c2f703e00000000000000")
+
+def _menu_seal_fix(d):
+    import hashlib
+    off, ln = struct.unpack_from("<II", d, MENU_TEXT_OFF + MENU_SEAL_OFF)
+    digest = hashlib.sha256(bytes(d[MENU_TEXT_OFF + off:MENU_TEXT_OFF + off + ln])).digest()
+    fo = MENU_TEXT_OFF + MENU_SEAL_DIGEST
+    d[fo:fo + 32] = digest
+    ks = b"".join(hashlib.sha256(digest + struct.pack("<II", k, 0x4c5a4b31)).digest() for k in range(4))
+    assert len(MENU_SEAL_PLAIN) == 0x70
+    newblob = bytes(p ^ k for p, k in zip(MENU_SEAL_PLAIN, ks))
+    d[MENU_TEXT_OFF + MENU_SEAL_BLOB:MENU_TEXT_OFF + MENU_SEAL_BLOB + 0x70] = newblob
+    h = 0x811c9dc5
+    for x in (p ^ k for p, k in zip(newblob, ks)):
+        h = ((h ^ x) * 0x1000193) & 0xFFFFFFFF
+    assert h == MENU_SEAL_FNV, hex(h)
+    return {"seal_digest": digest.hex()[:12], "seal_blob": 1}
+
+
+# The loader's own signature verify (Ed25519-style check at 0x77480) fails on our rebased menu image, so the
+# loader writes TEST block flags=6 at 0x9200000180 instead of 3. The menu then treat (flags & 3) != 3 as
+# "modified" (0x88cb4) -> flag 0x196e2c=3 -> the menu force-switch to the "This copy of Leonida was modified"
+# page (id 0xf3) every frame. Patch the menu's check (0x88d1b: jne 0x88d1e -> nop) so it never set the flag.
+MENU_TESTFLAG_SITE = 0x88d1b
+
+def _menu_testflag_fix(d):
+    fo = MENU_TEXT_OFF + MENU_TESTFLAG_SITE
+    assert d[fo:fo + 2] == bytes([0x75, 0x01]), d[fo:fo + 2].hex()
+    d[fo:fo + 2] = bytes([0x90, 0x90])
+    return {"testflag_nop": 1}
+
+
+if __name__=="__main__":
+    slide=int(sys.argv[1],16) if len(sys.argv)>1 else 0x602dc000
+    out=sys.argv[2] if len(sys.argv)>2 else "LeonidaLoader_14.23.elf"
+    data,counts=build(slide, True, out)
+    print("slide %#x sha256 %s counts %s" % (slide, hashlib.sha256(data).hexdigest(), counts))
