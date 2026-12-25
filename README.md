@@ -43,6 +43,7 @@ On the PC:
 ## Quick start
 
 1. Boot the PS5, load ElNino → kstuff → your game mounter (ShadowMountPlus) → **ps5debug-NG-14.23.elf** (port 744 must be listening).
+   ⚠️ If your Payload Manager autoload list also starts the **original** `LeonidaLoader-0.7.1` on 14.23, remove it from the autoload list: that build can't see Story Mode on 14.23 (it sits on `hud children 0`) and hold the loader lock, so the rebuilt loader just say `a Leonida loader is already running` and exit. The tool now stop a running unpatched loader by itself (via Payload Manager :8084), but a clean autoload list is less confusing.
 2. Make sure GTA VI is **not** running (close it if it is).
 3. On the PC:
 

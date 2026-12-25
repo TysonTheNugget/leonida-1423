@@ -127,10 +127,28 @@ def find_base(host, pid):
 
 
 def pm_kill(host, pid):
+    # Payload Manager rejects a POST that has no Origin header ("Mutation origin ... rejected"),
+    # so send the request like the web UI does.
     try:
-        req = urllib.request.Request("http://%s:%d/process_kill?pid=%d" % (host, PM_PORT, pid), method="POST", data=b"")
-        with urllib.request.urlopen(req, timeout=4) as r:
-            return True, r.read().decode("utf-8", "replace")[:80]
+        s = socket.create_connection((host, PM_PORT), timeout=5)
+        req = ("POST /process_kill?pid=%d HTTP/1.0\r\nHost: %s:%d\r\n"
+               "Origin: http://%s:%d\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+               % (pid, host, PM_PORT, host, PM_PORT))
+        s.sendall(req.encode())
+        s.settimeout(5)
+        buf = b""
+        try:
+            while True:
+                c = s.recv(4096)
+                if not c:
+                    break
+                buf += c
+        except socket.timeout:
+            pass
+        s.close()
+        text = buf.decode("utf-8", "replace")
+        head = text.split("\r\n", 1)[0]
+        return (" 200 " in head + " " or head.endswith("200 OK")), head[:80]
     except Exception as e:
         return False, str(e)
 
