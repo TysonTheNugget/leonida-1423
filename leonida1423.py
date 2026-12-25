@@ -35,7 +35,7 @@ import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-from build_loader import build, vi_patch_groups  # noqa: E402
+from build_loader import build, vi_patch_groups, VI_PATCH_N  # noqa: E402
 
 PROCD_PORT = 744
 ELFLDR_PORT = 9021
@@ -190,12 +190,13 @@ def patch_menu_open(host, pid, slide):
         print("[*] menu-open patch @ %#x: %s" % (va + slide, "ok" if ok else "FAILED"))
 
 
-# VI-Patches marked "(restart)" in the menu (resolution 1080p/720p, PS5 Pro preset, ultrawide,
-# skip intro logos) are applied by the loader only when it is already running before GTA VI starts.
-# This tool only learns the launch base after GTA VI appears, so those writes were never done
-# ("skip intro logos" did nothing on 14.23). Apply them from the PC as soon as the new process is
-# seen, before building/sending the loader. Indices are the loader's VI-Patch table order.
-VIPATCH_RESTART_IDX = (14, 15, 16, 17, 18, 19, 20)
+# VI-Patches the menu marks "(restart)" (resolution 1080p/720p, PS5 Pro preset, ultrawide, skip
+# intro logos) are only applied by the loader when it was already running before GTA VI started. The
+# tool learns the launch base only after the game appears (and then spends ~8 s building the loader),
+# so those writes were never done ("skip intro logos" did nothing on 14.23), and "Close game fix" was
+# written ~10 s after the launch - after the game had already read it at startup. Apply every enabled
+# VI-Patch group from the PC the moment the new process is seen, before building/sending the loader;
+# the loader accepts bytes that are already in place. Indices are the loader's VI-Patch table order.
 _VIPATCH_GROUPS = None
 
 
@@ -214,7 +215,13 @@ def read_vipatch_mask(host):
 
 
 def apply_restart_vipatches(host, pid, slide):
-    """Write the enabled "(restart)" VI-Patches into the just-launched game (before the loader)."""
+    """Write every enabled VI-Patch group into the just-launched game, as early as possible.
+
+    The loader skips the "(restart)" groups on a late attach and only apply the rest ~10 s after the
+    launch; "Close game fix" and "Skip intro logos" are used by the game earlier than that. Writing
+    them from the PC the moment the process appears is idempotent - the loader accepts bytes that are
+    already in place.
+    """
     global _VIPATCH_GROUPS
     mask = read_vipatch_mask(host)
     if not mask:
@@ -222,7 +229,7 @@ def apply_restart_vipatches(host, pid, slide):
     if _VIPATCH_GROUPS is None:
         _VIPATCH_GROUPS = vi_patch_groups()
     done = []
-    for i in VIPATCH_RESTART_IDX:
+    for i in range(VI_PATCH_N):
         if not (mask & (1 << i)):
             continue
         ok = 0
@@ -240,6 +247,13 @@ def apply_restart_vipatches(host, pid, slide):
 def attach(host, pid, out_path, show_log=True):
     base = find_base(host, pid)
     if base is None:
+        # the process list can show the new eboot.bin a moment before its executable mapping exists
+        for _ in range(60):
+            time.sleep(0.1)
+            base = find_base(host, pid)
+            if base is not None:
+                break
+    if base is None:
         print("[!] game pid %d: executable mapping not found yet" % pid)
         return False
     slide = base - GAME_BASE
@@ -250,8 +264,8 @@ def attach(host, pid, out_path, show_log=True):
     try:
         early = apply_restart_vipatches(host, pid, slide)
         if early:
-            print("[*] restart VI-patches applied early: " + ", ".join(
-                "idx %d %d/%d" % d for d in early))
+            print("[*] early VI-patches written at %s: %s" % (time.strftime("%H:%M:%S"), ", ".join(
+                "idx %d %d/%d" % d for d in early)))
     except Exception as e:
         print("[!] early VI-patches failed: %s" % e)
     t0 = time.time()
@@ -269,6 +283,15 @@ def attach(host, pid, out_path, show_log=True):
             print("[*] loader.log tail:")
             for line in tl:
                 print("    " + line)
+            m = None
+            for line in tl:
+                mm = re.search(r"pid (\d+), title (\w+)", line)
+                if mm:
+                    m = mm
+            if m and m.group(2) != GTA_TITLE_ID:
+                print("[!] the loader attached to pid %s (%s), not GTA VI - another app is open; "
+                      "close it, then close GTA VI and let the tool handle a fresh launch"
+                      % (m.group(1), m.group(2)))
         else:
             print("[*] (ftpsrv :%d not reachable - skipping the log tail)" % FTP_PORT)
     return True
@@ -290,6 +313,7 @@ def main(argv=None):
     deadline = time.time() + a.timeout if a.timeout > 0 else None
     last_pid = None
     last_other = None
+    warned_other = None
     offline = False
     handled_once = False
     wait_announced = False
@@ -313,16 +337,25 @@ def main(argv=None):
         # Only /system_ex/app/PPSA38500 is GTA VI - ignore every other app so the loader
         # is never sent to the console (and no notification pops up) when it is not needed.
         eb = []
+        other = []
         for p, n in procs:
             if n != "eboot.bin":
                 continue
             title = proc_title(host, p)
             if title is None or title == GTA_TITLE_ID:
                 eb.append(p)
-            elif p != last_other:
+            else:
+                other.append((p, title))
+        for p, title in other:
+            if p != last_other:
                 print("[*] ignoring pid %d: %s (not GTA VI) - only %s is handled"
                       % (p, title, GTA_TITLE_ID))
                 last_other = p
+        if eb and other and other != warned_other:
+            print("[!] another app is also open (%s). The official loader can attach to that process "
+                  "instead of GTA VI (the menu then never loads) - close it before launching GTA VI."
+                  % ", ".join("%s pid %d" % (t, p) for p, t in other))
+            warned_other = list(other)
         pl = [p for p, n in procs if n == "payload.elf"]
 
         if not eb:
@@ -338,12 +371,12 @@ def main(argv=None):
                 if not wait_announced:
                     print("[*] waiting for GTA VI (eboot.bin) ... launch the game and load into Story Mode")
                     wait_announced = True
-            time.sleep(3)
+            time.sleep(0.3)
             continue
 
         pid = eb[0]
         if pid == last_pid:
-            time.sleep(2)
+            time.sleep(0.3)
             continue
 
         if pl and not a.force and not handled_once and last_pid is None:
@@ -371,7 +404,7 @@ def main(argv=None):
             handled_once = True
             if a.once:
                 return 0
-        time.sleep(2)
+        time.sleep(0.3)
 
 
 if __name__ == "__main__":

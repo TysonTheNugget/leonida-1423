@@ -1,6 +1,6 @@
 # Leonida Menu v0.7.1 — PS5 firmware 14.23 community patch (test build)
 
-**Download: [v0.1.0 release zip](https://github.com/TysonTheNugget/leonida-1423/releases/latest)** — the PC tool + both required ELFs in one file, for testers who just want to run it.
+**Download: [v0.1.2 release zip](https://github.com/TysonTheNugget/leonida-1423/releases/latest)** — the PC tool + both required ELFs in one file, for testers who just want to run it.
 
 Run the **Leonida Menu v0.7.1** (by AlexZero) on a **PS5 on firmware 14.23** (ElNino jailbreak).
 
@@ -57,7 +57,7 @@ On the PC:
 
    It prints `waiting for GTA VI (eboot.bin) ...` and keeps running.
 4. Launch **GTA VI** on the PS5 and load into **Story Mode**.
-5. Watch the PC: the tool detects the launch, builds the loader for it, sends it (`loader sent to elfldr :9021`), applies the menu-open patches and shows the loader log.
+5. Watch the PC: the tool detects the launch within a second, writes your enabled VI-Patches into the game, builds the loader for it, sends it (`loader sent to elfldr :9021`), applies the menu-open patches and shows the loader log.
 6. Open the menu in game. On our test console the loader printed **R3 + Right** after loading — a few seconds after "Leonida: Menu v0.7.1 loaded" shows in the log.
 
 Every new game launch gets a new random base. Leave the tool running: it waits for the next launch and handles it automatically (if a GTA VI process is closed, it goes back to waiting). It only handles **GTA VI (PPSA38500)**: every PS5 app runs as an `eboot.bin` process, so the tool checks the title id first and ignores anything else (BlackBox, Overdrive…) instead of sending the loader to the console. If you start the tool while the game and a loader are already running, it just re-applies the patches — if the menu doesn't load, close GTA VI, make sure the tool is running first, then launch the game again.
@@ -79,7 +79,8 @@ Useful flags: `--once` (handle the current game and exit), `--force` (send the l
 
 - **"Needs loader update"** on actions such as Model Changer / Model Swap / Animals. The menu checks for a capability block (magic `HDT1`) in shared memory before allowing those actions; on 14.23 that lookup misses. **Open.**
 - **Free cam etc.** — the camera checks now pass (the "game refused the camera" error is gone), but please confirm whether the camera actually move/go back to normal on your console and report.
-- **VI-Patches that say "(restart)"** — the menu's Skip intro logos / Resolution / PS5 Pro preset / Ultrawide. The loader only applies them when it is already running before GTA VI starts, so the tool now write the enabled ones into the game itself right when the new process appears. Launch GTA VI only after the tool is running (`python leonida1423.py --ps5 <ip>`), otherwise they wait for the next start. No clothing works without a restart (toggle it with Down + R3 in game).
+- **VI-Patches** — the tool now write **every enabled VI-Patch** (Misc → VI-Patches: No clothing, Close game fix, Weather fix, Skip intro logos, ...) into the game the moment the new GTA VI process appears, before the loader is even built. Start the tool first (`python leonida1423.py --ps5 <ip>`) and leave it running, then launch GTA VI. Skip intro logos and Close game fix are read by the game in the first seconds of the launch, so they only work when the tool was already watching (otherwise they wait for the next start). No clothing also works in game with Down + R3.
+- **Another app open (YouTube, ...)** — the official loader pick the game process by build bytes, not by title id: with YouTube open next to GTA VI it attached to YouTube (PPSA01650) and waited there for Story Mode, so the menu never loaded. Close other apps before launching GTA VI; the tool now print a warning while another app's `eboot.bin` process is open, and tell you in the log tail if the loader went to the wrong process.
 - Only tested with **PPSA38500 v01.002.001**. Other GTA VI versions/title IDs (PPSA01547, PPSA29660) are untested.
 - Loader is built per game launch; after restarting GTA VI the menu needs the tool running again.
 - Reboot / Rest Mode: the tool doesn't replace the jailbreak chain; re-run ElNino + kstuff + ps5debug as usual after a reboot.
