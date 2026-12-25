@@ -59,6 +59,7 @@ def recvn(s, n, timeout=4.0):
 
 
 def pd(host, cmd, body=b"", timeout=3.0):
+    """Send one ps5debug command and read until the socket goes quiet (slow: costs the whole timeout)."""
     with socket.create_connection((host, PROCD_PORT), timeout=4) as s:
         s.sendall(struct.pack("<III", 0xFFAABBCC, cmd, len(body)) + body)
         s.settimeout(timeout)
@@ -74,14 +75,35 @@ def pd(host, cmd, body=b"", timeout=3.0):
     return buf
 
 
+def _pd_conn(host, cmd, body=b""):
+    """Open one ps5debug connection, send a command and read the 8-byte reply header.
+
+    ps5debug never closes the socket after a reply, so the old pd() helper had to wait for its
+    socket timeout on every call (proclist 3 s, proc_title 2 s, maps 4 s). A detection loop
+    iteration could take 6-9 s, and GTA VI calls the intro-logo function ~2 s after its process
+    appears - so the early VI-Patch write always missed that window ("Skip intro logos" did
+    nothing). Reading the exact reply size (like the 14.23 test probes did) makes every call
+    take a few ms instead."""
+    s = socket.create_connection((host, PROCD_PORT), timeout=4)
+    s.sendall(struct.pack("<III", 0xFFAABBCC, cmd, len(body)) + body)
+    head = recvn(s, 8)
+    return s, head
+
+
 def proclist(host):
-    d = pd(host, 0xBDAA0001)
-    if len(d) < 8:
-        raise OSError("ps5debug returned no process list")
-    _, num = struct.unpack("<II", d[:8])
+    s, head = _pd_conn(host, 0xBDAA0001)
+    try:
+        if len(head) < 8:
+            raise OSError("ps5debug returned no process list")
+        _, num = struct.unpack("<II", head)
+        body = recvn(s, num * 36, timeout=8.0) if 0 < num < 4096 else b""
+    finally:
+        s.close()
+    if len(body) < num * 36:
+        raise OSError("ps5debug returned a short process list")
     out = []
     for i in range(num):
-        nm, pid = struct.unpack("<32sI", d[8 + i * 36:8 + i * 36 + 36])
+        nm, pid = struct.unpack("<32sI", body[i * 36:(i + 1) * 36])
         out.append((pid, nm.split(b"\0")[0].decode("utf-8", "replace")))
     return out
 
@@ -93,21 +115,33 @@ def proc_title(host, pid):
     GTA VI from anything else that happens to be open. Unknown -> None.
     """
     try:
-        d = pd(host, 0xBDAA000A, struct.pack("<I", pid), timeout=2.0)
+        s, head = _pd_conn(host, 0xBDAA000A, struct.pack("<I", pid))
+        try:
+            if len(head) < 8:
+                return None
+            n = struct.unpack("<I", head[4:8])[0]
+            data = recvn(s, n, timeout=8.0) if 0 < n < 0x10000 else b""
+        finally:
+            s.close()
     except OSError:
         return None
-    if len(d) < 8 + 120:
+    if len(data) < 120:
         return None
-    m = re.search(rb"(PPSA\d{5}|CUSA\d{5})", d[8:8 + 184])
+    m = re.search(rb"(PPSA\d{5}|CUSA\d{5})", data[:184])
     return m.group(1).decode("ascii") if m else None
 
 
 def maps(host, pid):
-    d = pd(host, 0xBDAA0004, struct.pack("<I", pid), timeout=4.0)
-    if len(d) < 8:
+    s, head = _pd_conn(host, 0xBDAA0004, struct.pack("<I", pid))
+    try:
+        if len(head) < 8:
+            return []
+        cnt = struct.unpack("<I", head[4:8])[0]
+        data = recvn(s, cnt * 58, timeout=8.0) if 0 < cnt < 100000 else b""
+    finally:
+        s.close()
+    if len(data) < cnt * 58:
         return []
-    cnt = struct.unpack("<I", d[4:8])[0]
-    data = d[8:8 + cnt * 58]
     return [(struct.unpack_from("<QQ", data, i * 58 + 0x20), data[i * 58:(i + 1) * 58]) for i in range(cnt)]
 
 
@@ -199,6 +233,19 @@ def patch_menu_open(host, pid, slide):
 # the loader accepts bytes that are already in place. Indices are the loader's VI-Patch table order.
 _VIPATCH_GROUPS = None
 
+# Close-game CE-108255-1 fix that is verified on FW 14.xx: the 7-byte SPACECHECK00.dat probe bypass
+# from ViceTuner (HSgod/ps5-fpsunlocker-gta6, v2.3.2+, RVA 0x65742c0 -> VA 0x69742c0 / game base 0x400000).
+# The VI-Patch "Close game fix" (one byte at 0x69743b2, 0x20 -> 1) was already in memory on 14.23 and
+# Close Game still hung with CE-108255-1. kstuff-ng issue #6 (Cd1s, 14.10, 01.002.002) traced it: the game
+# mounts SAVEDATA00 read-write ~5 s after launch and the synchronous space-check probe never finishes, so
+# the system time out suspending the app (SYSTEM_SUSPEND_BLOCK_TIMEOUT_ASYNC -> CE-108255-1). The working
+# fix is this bypass: lea rbx,[rbp-0x1ac] -> xor ebx,ebx ; jmp 0x6974710 (skip the probe -> no mount).
+# Context bytes checked against the live 01.002.001 game image: identical to ViceTuner's CLOSE_FIX_CTX.
+CLOSE_FIX_VA = 0x69742C0
+CLOSE_FIX_OLD = bytes.fromhex("488d9d54feffff")   # lea rbx, [rbp - 0x1ac]
+CLOSE_FIX_NEW = bytes.fromhex("31dbe949040000")   # xor ebx, ebx ; jmp 0x6974710
+CLOSE_FIX_GROUP = 6                                # VI-Patch bit that switches the close game fix
+
 
 def read_vipatch_mask(host):
     try:
@@ -212,6 +259,31 @@ def read_vipatch_mask(host):
         return int(s, 16) if s else 0
     except Exception:
         return None
+
+
+def readmem(host, pid, addr, size):
+    s = socket.create_connection((host, PROCD_PORT), timeout=5)
+    body = struct.pack("<IQI", pid, addr, size)
+    s.sendall(struct.pack("<III", 0xFFAABBCC, 0xBDAA0002, len(body)) + body)
+    try:
+        st = recvn(s, 4)
+        if len(st) != 4 or struct.unpack("<I", st)[0] != 0x80000000:
+            return None
+        return recvn(s, size, timeout=8.0)
+    finally:
+        s.close()
+
+
+def apply_close_game_bypass(host, pid, slide):
+    """Write the working Close Game fix (7-byte SPACECHECK00.dat probe bypass) into the just-launched game."""
+    cur = readmem(host, pid, CLOSE_FIX_VA + slide, len(CLOSE_FIX_OLD))
+    if cur is None:
+        return "read FAILED"
+    if cur == CLOSE_FIX_NEW:
+        return "already in place"
+    if cur != CLOSE_FIX_OLD:
+        return "other bytes there (%s), not touched" % cur.hex()
+    return "applied" if writemem(host, pid, CLOSE_FIX_VA + slide, CLOSE_FIX_NEW) else "write FAILED"
 
 
 def apply_restart_vipatches(host, pid, slide):
@@ -241,6 +313,9 @@ def apply_restart_vipatches(host, pid, slide):
             if writemem(host, pid, addr + slide, new):
                 ok += 1
         done.append((i, ok, total))
+    if mask & (1 << CLOSE_FIX_GROUP):
+        print("[*] close-game bypass (SPACECHECK00.dat probe, VA %#x): %s"
+              % (CLOSE_FIX_VA + slide, apply_close_game_bypass(host, pid, slide)))
     return done
 
 
@@ -316,6 +391,7 @@ def main(argv=None):
     warned_other = None
     offline = False
     handled_once = False
+    rearms = 0
     wait_announced = False
 
     while True:
@@ -371,12 +447,22 @@ def main(argv=None):
                 if not wait_announced:
                     print("[*] waiting for GTA VI (eboot.bin) ... launch the game and load into Story Mode")
                     wait_announced = True
-            time.sleep(0.3)
+            time.sleep(0.1)
             continue
 
         pid = eb[0]
         if pid == last_pid:
-            time.sleep(0.3)
+            # The loader (payload.elf) talks to ps5debug itself while it sets the menu up. Poll gently so the
+            # tool's own ps5debug connections are not racing it (the first 0.1 s poll run on 2026-12-25 19:30
+            # saw the loader die with exit 14 "could not make the menu code executable (ps5debug PROTECT
+            # failed)"; re-sending it with nothing else polling ps5debug loaded the menu at once).
+            # If the loader exited while GTA VI is still open, send it again (max 3 tries per launch).
+            if not pl and rearms < 3 and not a.once:
+                rearms += 1
+                print("[*] %s - the loader is not running while GTA VI is still open, sending it again (%d/3)"
+                      % (time.strftime("%H:%M:%S"), rearms))
+                attach(host, pid, a.out, show_log=not a.no_log)
+            time.sleep(2.0)
             continue
 
         if pl and not a.force and not handled_once and last_pid is None:
@@ -389,6 +475,7 @@ def main(argv=None):
                 patch_menu_open(host, pid, slide)
             last_pid = pid
             handled_once = True
+            rearms = 0
             if a.once:
                 return 0
             time.sleep(2)
@@ -402,9 +489,10 @@ def main(argv=None):
         if attach(host, pid, a.out, show_log=not a.no_log):
             last_pid = pid
             handled_once = True
+            rearms = 0
             if a.once:
                 return 0
-        time.sleep(0.3)
+        time.sleep(0.5)
 
 
 if __name__ == "__main__":
