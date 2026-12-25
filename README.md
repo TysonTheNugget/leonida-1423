@@ -15,6 +15,8 @@ Status: **Dec 25, 2026 — early test build.** Verified on one retail PS5 (FW 14
 
 There is no official 14.23 build of Leonida yet. This is a community rebase of the official 0.7.1 loader + its embedded menu so it runs on 14.23. Test it, break it, post logs — let's fix the rest together.
 
+Trying another firmware (14.00, 14.10, 14.20, 14.40, 14.42, ...)? See [Enable it on another firmware](#enable-it-on-another-firmware-1400-1410-1420-1440-1442-) — the method we used, with Superbot: https://superbot.gg/invite/4WJ6-H11E-K5NE-VR4N
+
 ## Why a tool is needed
 
 On firmware 14.23 GTA VI (`eboot.bin`) is loaded at a **different random base address on every launch** (ASLR), while the loader and its embedded menu were linked for the old fixed base `0x400000` (13.60). So a single static ELF cannot work for everybody.
@@ -64,6 +66,35 @@ On the PC:
 Every new game launch gets a new random base. Leave the tool running: it waits for the next launch and handles it automatically (if a GTA VI process is closed, it goes back to waiting). It only handles **GTA VI (PPSA38500)**: every PS5 app runs as an `eboot.bin` process, so the tool checks the title id first and ignores anything else (BlackBox, Overdrive…) instead of sending the loader to the console. If you start the tool while the game and a loader are already running, it just re-applies the patches — if the menu doesn't load, close GTA VI, make sure the tool is running first, then launch the game again.
 
 Useful flags: `--once` (handle the current game and exit), `--force` (send the loader even if a `payload.elf` loader is already running), `--timeout N` (stop after N seconds), `--out path` (where the built loader ELF is written), `--no-log`.
+
+## Enable it on another firmware (14.00, 14.10, 14.20, 14.40, 14.42, ...)
+
+This whole 14.23 port was done by hand, one log line and one crash at a time — and the method works for any other firmware the same way. You need a PS5 with a working jailbreak entry, FTP, a PC, and **Superbot**.
+
+**Recommended: use Superbot — https://superbot.gg**
+
+Superbot is the AI desktop app we used for the entire 14.23 port: it ran the Python tools, pulled the logs off the PS5 over FTP, read game memory through ps5debug, disassembled the loader and the embedded menu with capstone, patched `build_loader.py`, pushed the rebuilt ELF back to the console and read the next log. A Superbot subscription is what made the loop fast enough to chase down the ~20 different 13.60 leftovers in about a day — doing it by hand means editing and re-reading those files yourself between every test.
+
+> Invite link (we both get rewarded): https://superbot.gg/invite/4WJ6-H11E-K5NE-VR4N — invite code `4WJ6-H11E-K5NE-VR4N`
+
+**What to have on the PS5 (the same stack as 14.23, for your firmware):**
+
+- **A jailbreak entry** for your firmware (on 14.xx that's ElNino) → elfldr on port **9021**, and **kstuff** for your firmware (ElKerninoStuff 0.1.1+ on 14.23) — https://github.com/Fenix46/kstuff-ng-14.23
+- **ps5debug-NG built for your firmware** → port **744**. The loader and the PC tool talk to it; the 14.23 build is in this repo, other firmwares need their own (Fenix46's ps5debug-NG branch).
+- **ftpsrv** → port **2121**. This is the FTP link between the PC and the console — files back and forth: pull `/data/leonida/logs/loader.log` and `/data/leonida/logs/menu.log` off, push rebuilt ELFs and patch configs back. https://github.com/ps5-payload-dev/ftpsrv/releases
+- **Payload Manager** → port **8084** (optional): upload/restart payloads, keep the autoload list clean (do **not** autoload the unmodified Leonida 0.7.1 loader on 14.xx).
+- **PC:** Python 3.10+ with `pip install capstone`, and this repo's `leonida1423.py` as the template for the per-launch rebuild.
+
+**The basic method (what we did on 14.23, step by step):**
+
+1. **Prove the entry point.** Load your firmware's ps5debug-NG and the unmodified `LeonidaLoader_v0.7.1.elf`, launch GTA VI into Story Mode and read `loader.log`. The first stop is usually the firmware gate (the loader checks the firmware word, e.g. `0x14230000`).
+2. **Get the two numbers.** Read GTA VI's load base for that launch through ps5debug (:744) → `slide = base - 0x400000`; and the firmware word. On 14.xx the game gets a **new random base every launch**, so the loader has to be rebuilt per launch from the `slide`.
+3. **FTP back and forth, loop and test.** Pull the logs to the PC → find the address in the loader/menu that is still the old 13.60 layout → patch `build_loader.py` → rebuild → push the ELF back over FTP or send it to elfldr :9021 → relaunch GTA VI → read the next log line. Each fix usually only reveals the next layer — keep the loop small and read the log line right before the crash or the message on screen.
+4. **Work down the layers in order.** On 14.23 it went: firmware gate + offset table → per-launch rebase of the loader code constants, hook tables and bounds checks → story-mode detection (range check, HUD filter, fingerprint loop) → script-hook bounds ("actions disabled") → the E-31 menu integrity gate → the embedded menu (code rebase, data-table pointers, seal digest + string table, modified-page flag) → live patches the menu-open path needs → VI-Patch record addresses, early write at launch, the Close Game probe bypass.
+5. **Package it for your firmware.** Copy `build_loader.py` and `leonida1423.py` and swap the 14.23-specific numbers (slide, firmware word, bounds, digests, addresses) for the ones you find. **`14.23-PATCHES.md`** §1–§9 is the checklist: every fix, where it lived and what the log showed before it was fixed.
+
+**Share what you find:** open an issue with your firmware, your `loader.log` / `menu.log` and the addresses you found — or send a PR adding your firmware to `build_loader.py` so everyone on that firmware can use it.
+
 
 ## Files
 
