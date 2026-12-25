@@ -99,11 +99,13 @@ Please do this:
 6. For each blocker: find it in the loader/menu code (disassemble with capstone if needed), add the patch to build_loader.py (keep the 14.23 path working), rebuild, send the ELF to elfldr port 9021 or Payload Manager, relaunch GTA VI, read the next log line. Repeat until the menu opens in Story Mode with R3 + Right and the options work.
 7. Keep my firmware's changes in <firmware>-PATCHES.md and help me open a GitHub issue (or PR) on TysonTheNugget/leonida-1423 with my firmware, my logs and what changed.
 8. Whenever a step needs a button on the PS5 (launch GTA VI, load Story Mode, open the menu), tell me exactly what to do and wait for me.
+9. If something in the menu does not work (an option does nothing, says "Needs loader update", freezes or crashes the game) I will write it in WHAT-DOESNT-WORK.txt in the repo folder (and/or as a comment on the GitHub issue): the option name and what happened. Read that note, check loader.log / menu.log, find the cause and try to fix it, then write the fix in <firmware>-PATCHES.md and keep WHAT-DOESNT-WORK.txt updated.
 
 Notes:
 - Use ftpsrv (port 2121) for files back and forth and ps5debug (port 744) for live memory reads/writes. Poll ps5debug gently (about every 2 s) while a loader is starting so it doesn't race the loader.
 - Close other apps (YouTube, etc.) before launching GTA VI - the official loader can attach to another app's eboot.bin and then wait for Story Mode forever.
 - Ask me before changing anything on GitHub or deleting files.
+- Always read WHAT-DOESNT-WORK.txt in the repo folder: it list what I found not working (option by option) so you can check it and try to fix it. After you fix one, tell me to test it and we update the file.
 - Superbot: https://superbot.gg - invite link (we both get rewarded): https://superbot.gg/invite/4WJ6-H11E-K5NE-VR4N
 
 Start now: check that my PS5 is online and tell me what is running on it.
@@ -141,6 +143,7 @@ Start now: check that my PS5 is online and tell me what is running on it.
 | `14.23-PATCHES.md` | Every 14.23 change, with addresses and reasons — for other devs who want to help. |
 | `requirements.txt` | `capstone` (only the PC tool needs it; the PS5 needs nothing extra). |
 | `SUPERBOT-KICKSTART.txt` | The message to paste into Superbot to kickstart the port for another firmware (also quoted in [Enable it on another firmware](#enable-it-on-another-firmware)). |
+| `WHAT-DOESNT-WORK.txt` | Your notes on what still doesn't work in the menu (option by option) — Superbot reads it to check the logs and try to fix each one. |
 
 ## Known issues / what to test
 
@@ -153,11 +156,13 @@ Start now: check that my PS5 is online and tell me what is running on it.
 - Only tested with **PPSA38500 v01.002.001**. Other GTA VI versions/title IDs (PPSA01547, PPSA29660) are untested.
 - Loader is built per game launch; after restarting GTA VI the menu needs the tool running again.
 - Reboot / Rest Mode: the tool doesn't replace the jailbreak chain; re-run ElNino + kstuff + ps5debug as usual after a reboot.
-- Any option that does nothing, crashes, freezes or shows an odd message — that's exactly what we want to hear about.
+- Any option that does nothing, crashes, freezes or shows an odd message — that's exactly what we want to hear about: write it in [`WHAT-DOESNT-WORK.txt`](WHAT-DOESNT-WORK.txt) so it get checked and fixed.
 
 ## Reporting
 
-Open an issue here with:
+- **Write what doesn't work in [`WHAT-DOESNT-WORK.txt`](WHAT-DOESNT-WORK.txt)** in the repo folder (menu page > option | what happened | crash / nothing / wrong message). Superbot reads that file when you send the kickstart text and use it to check the logs and fix the next gaps — update it every time you test a fix.
+- Or leave a comment on the GitHub issue (or open one) with the same details.
+- Also open an issue here with:
 
 - your firmware (should be 14.23) and how you run the jailbreak
 - which GTA VI title/version you run

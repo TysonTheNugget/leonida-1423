@@ -1,0 +1,32 @@
+WHAT DOESN'T WORK - Leonida Menu v0.7.1 on my firmware
+=======================================================
+
+This file is where you write what still doesn't work in the menu, so Superbot
+(and anyone helping) can check the logs, find the cause and try to fix it.
+
+How to use:
+- After each test, write one line per thing that didn't work.
+- Put the menu page > option, what you did, and what happened.
+- When a fix lands, test it again and mark the line FIXED (or delete it).
+
+Format:
+  [menu page > option] | what happened | crash / nothing / wrong message | extra notes
+
+Examples (fill in your own):
+  Camera > Free cam | "The game refused the camera" | nothing happens | firmware 14.23, R3 + Right works
+  Model Changer > Animals > Cats | menu says "Needs loader update" | nothing happens | every time
+  Misc > VI-Patches > No clothing | character stays dressed | nothing happens | Down + R3 in Story Mode
+
+Things marked as not working on 14.23 (from README Known issues) - tick or add yours:
+- [ ] Model Changer / Model Swap / Animals: menu says "Needs loader update"
+- [ ] Free cam / Top-down / Wardrobe / Orbit cam: does the camera actually move / go back to normal?
+- [ ] VI-Patches: No clothing (Down + R3) - does the character change?
+- [ ] VI-Patches: Weather fix
+- [ ] VI-Patches: Skip intro logos (needs the PC tool running BEFORE you launch GTA VI)
+- [ ] Close Game (PS menu > Close Game) - should return to home screen in ~2s, no CE-108255-1
+- [ ] Teleport
+- [ ] VI2GETHER
+- [ ] Anything else (write it below)
+
+My firmware: [write it here, e.g. 14.23]
+My GTA VI version / title ID: [e.g. PPSA38500 v01.002.001]
