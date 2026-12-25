@@ -75,6 +75,40 @@ For 14.00, 14.10, 14.20, 14.40, 14.42 and other firmwares. This whole 14.23 port
 
 Superbot is the AI desktop app we used for the entire 14.23 port: it ran the Python tools, pulled the logs off the PS5 over FTP, read game memory through ps5debug, disassembled the loader and the embedded menu with capstone, patched `build_loader.py`, pushed the rebuilt ELF back to the console and read the next log. A Superbot subscription is what made the loop fast enough to chase down the ~20 different 13.60 leftovers in about a day — doing it by hand means editing and re-reading those files yourself between every test.
 
+**On Superbot, send this** — copy the block below into your Superbot chat to kickstart the port for your firmware (same text as [`SUPERBOT-KICKSTART.txt`](SUPERBOT-KICKSTART.txt); fill in the bracketed lines first):
+
+```
+Leonida Menu v0.7.1 - port it to my PS5 firmware with Superbot
+
+Repo: https://github.com/TysonTheNugget/leonida-1423 (README.md, 14.23-PATCHES.md, leonida1423.py, build_loader.py, LeonidaLoader_v0.7.1.elf, ps5debug-NG-14.23.elf)
+
+My PS5 and what I have:
+- firmware: [write your firmware here, e.g. 14.40 or 14.42]
+- PS5 IP address: [write your PS5's IP here, or tell Superbot to scan the LAN for it]
+- jailbreak already running on the console: [e.g. ElNino + kstuff; open ports: 9021 elfldr, 744 ps5debug, 2121 ftpsrv, 8084 Payload Manager]
+- GTA VI (PPSA38500) is installed and it launches.
+
+Goal: get Leonida Menu v0.7.1 loading and working on MY firmware, the same way it was done for 14.23.
+
+Please do this:
+1. Clone/download the repo on my PC and read README.md -> "Enable it on another firmware" and 14.23-PATCHES.md. Those are the checklist.
+2. Find my PS5 on the network and check which ports answer (9021, 744, 2121, 8084). Tell me what I need to load on the console for anything that is missing.
+3. Confirm my firmware version and get kstuff + ps5debug-NG running for it. (ps5debug-NG-14.23.elf is in the repo for 14.23; another firmware needs its own build.)
+4. With GTA VI running, read its load base through ps5debug (port 744) and compute slide = base - 0x400000. On 14.xx the base is random on every launch, so the loader has to be rebuilt per launch - leonida1423.py is the template.
+5. Send the unmodified official loader first, then pull /data/leonida/logs/loader.log and /data/leonida/logs/menu.log over FTP (port 2121). Work down the layers in the same order as 14.23-PATCHES.md: firmware gate -> address rebase (loader + embedded menu) -> story-mode detection -> script hook -> integrity gate ("E-31") -> menu open / live patches -> VI-Patches.
+6. For each blocker: find it in the loader/menu code (disassemble with capstone if needed), add the patch to build_loader.py (keep the 14.23 path working), rebuild, send the ELF to elfldr port 9021 or Payload Manager, relaunch GTA VI, read the next log line. Repeat until the menu opens in Story Mode with R3 + Right and the options work.
+7. Keep my firmware's changes in <firmware>-PATCHES.md and help me open a GitHub issue (or PR) on TysonTheNugget/leonida-1423 with my firmware, my logs and what changed.
+8. Whenever a step needs a button on the PS5 (launch GTA VI, load Story Mode, open the menu), tell me exactly what to do and wait for me.
+
+Notes:
+- Use ftpsrv (port 2121) for files back and forth and ps5debug (port 744) for live memory reads/writes. Poll ps5debug gently (about every 2 s) while a loader is starting so it doesn't race the loader.
+- Close other apps (YouTube, etc.) before launching GTA VI - the official loader can attach to another app's eboot.bin and then wait for Story Mode forever.
+- Ask me before changing anything on GitHub or deleting files.
+- Superbot: https://superbot.gg - invite link (we both get rewarded): https://superbot.gg/invite/4WJ6-H11E-K5NE-VR4N
+
+Start now: check that my PS5 is online and tell me what is running on it.
+```
+
 > Invite link (we both get rewarded): https://superbot.gg/invite/4WJ6-H11E-K5NE-VR4N — invite code `4WJ6-H11E-K5NE-VR4N`
 
 **What to have on the PS5 (the same stack as 14.23, for your firmware):**
@@ -106,6 +140,7 @@ Superbot is the AI desktop app we used for the entire 14.23 port: it ran the Pyt
 | `ps5debug-NG-14.23.elf` | ps5debug-NG rebuilt for 14.23 (required: the Leonida loader talks to it on port 744). From Fenix46/ps5debug-NG's 14.xx branch, sha256 `85982b087dfced385c6bb715ca9a4098908a69ea848a9fed7e580677af5f06ff`. |
 | `14.23-PATCHES.md` | Every 14.23 change, with addresses and reasons — for other devs who want to help. |
 | `requirements.txt` | `capstone` (only the PC tool needs it; the PS5 needs nothing extra). |
+| `SUPERBOT-KICKSTART.txt` | The message to paste into Superbot to kickstart the port for another firmware (also quoted in [Enable it on another firmware](#enable-it-on-another-firmware)). |
 
 ## Known issues / what to test
 
