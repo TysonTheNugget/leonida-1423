@@ -1,5 +1,7 @@
 # Leonida Menu v0.7.1 — PS5 firmware 14.23 community patch (test build)
 
+**Download: [v0.1.0 release zip](https://github.com/TysonTheNugget/leonida-1423/releases/latest)** — the PC tool + both required ELFs in one file, for testers who just want to run it.
+
 Run the **Leonida Menu v0.7.1** (by AlexZero) on a **PS5 on firmware 14.23** (ElNino jailbreak).
 
 Status: **Dec 25, 2026 — early test build.** Verified on one retail PS5 (FW 14.23, ElNino, kstuff ElKerninoStuff 0.1.3, ps5debug-NG 14.23, GTA VI PPSA38500 v01.002.001):
