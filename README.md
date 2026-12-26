@@ -1,6 +1,6 @@
 # Leonida Menu v0.7.1 — PS5 firmware 14.23 community patch (test build)
 
-**Download: [v0.1.2 release zip](https://github.com/TysonTheNugget/leonida-1423/releases/latest)** — the PC tool + both required ELFs in one file, for testers who just want to run it.
+**Download: [latest release zip](https://github.com/TysonTheNugget/leonida-1423/releases/latest)** — the PC tool + both required ELFs in one file, for testers who just want to run it.
 
 Run the **Leonida Menu v0.7.1** (by AlexZero) on a **PS5 on firmware 14.23** (ElNino jailbreak).
 
@@ -16,6 +16,25 @@ Status: **Dec 25, 2026 — early test build.** Verified on one retail PS5 (FW 14
 There is no official 14.23 build of Leonida yet. This is a community rebase of the official 0.7.1 loader + its embedded menu so it runs on 14.23. Test it, break it, post logs — let's fix the rest together.
 
 Trying another firmware (14.00, 14.10, 14.20, 14.40, 14.42, ...)? See [Enable it on another firmware](#enable-it-on-another-firmware) — the method we used, with Superbot: https://superbot.gg/invite/4WJ6-H11E-K5NE-VR4N
+
+## Which GTA VI version this works on (read this first)
+
+**This build is only for GTA VI `PPSA38500` version `01.002.001`** — the fake-PKG install (216 GB `app.pkg`, like the one copied from the 12.40 console / mounted with ShadowMountPlus). **Every 14.23 patch in this repo** — the address rebase, the VI-Patch targets, the close-game bypass, the story-mode detection — was found and verified on that exact game build.
+
+| | Tested and working | Untested |
+|---|---|---|
+| GTA VI title ID | `PPSA38500` (fake-PKG) | `PPSA01547` (PS Store bought copy), `PPSA29660` |
+| GTA VI version | `v01.002.001` (build 01.002.001) | any other build (01.000.000, 01.001.000, 01.003.001, ...) |
+| PS5 firmware | `14.23` (ElNino + kstuff 0.1.1+, ps5debug-NG 14.23) | another firmware — see [Enable it on another firmware](#enable-it-on-another-firmware) |
+
+**Why the version matters:** the loader, the embedded menu and the VI-Patch tables all point at fixed addresses inside GTA VI's code. A different game build or title ID moves that code, so the patches would land on the wrong instructions — and the loader also check the game's build and can refuse to attach. If you're not on `01.002.001`, it needs the same address rebase 14.23 needed (the other-firmware method applies the same way — run Superbot on it).
+
+**How to check your GTA VI version:**
+- **On the PS5:** highlight GTA VI on the home screen → press **Options (≡)** → **Information** → the **Version** line should read `01.002.001` (some screens show it as `1.002.001`).
+- **From the PC tool / loader log:** the loader print the title ID and build it attached to — `pid 329, title PPSA38500, build 01.002.001 ok`. If it say another title or build, that's your answer.
+- The PC tool only react to `PPSA38500` — any other title ID (the PS Store copy included) is ignored on purpose.
+
+The PS Store bought copy (`PPSA01547`, the 30-day-DRM download) is a different title ID: same game, different binary layout and different save folder, so the 14.23 patches don't apply to it as-is.
 
 ## Why a tool is needed
 
@@ -37,7 +56,7 @@ On the PS5:
 - **Firmware 14.23** (do not update past it)
 - **ElNino** jailbreak running → elfldr listening on port 9021
 - **kstuff** — ElKerninoStuff 0.1.1 or newer (0.1.3 tested) — https://github.com/Fenix46/kstuff-ng-14.23/releases
-- **GTA VI `PPSA38500` v01.002.001** installed and launchable (for example a fake-PKG install mounted with ShadowMountPlus)
+- **GTA VI `PPSA38500` v01.002.001** installed and launchable (fake-PKG install, mounted/installed with ShadowMountPlus) — this exact build, see [Which GTA VI version this works on](#which-gta-vi-version-this-works-on-read-this-first). Other builds/title IDs need their own rebase.
 - **ps5debug-NG 14.23** running, port 744 open → `ps5debug-NG-14.23.elf` in this repo (load it with Payload Manager or send it to elfldr :9021)
 
 On the PC:
@@ -48,6 +67,7 @@ On the PC:
 
 ## Quick start
 
+0. **Check your GTA VI version first:** it must be `PPSA38500` v01.002.001 (PS5: highlight GTA VI → Options (≡) → Information → Version). If it isn't, stop here — the patches are for that build only.
 1. Boot the PS5, load ElNino → kstuff → your game mounter (ShadowMountPlus) → **ps5debug-NG-14.23.elf** (port 744 must be listening).
    ⚠️ If your Payload Manager autoload list also starts the **original** `LeonidaLoader-0.7.1` on 14.23, remove it from the autoload list: that build can't see Story Mode on 14.23 (it sits on `hud children 0`) and hold the loader lock, so the rebuilt loader just say `a Leonida loader is already running` and exit. The tool now stop a running unpatched loader by itself (via Payload Manager :8084), but a clean autoload list is less confusing.
 2. Make sure GTA VI is **not** running (close it if it is).
@@ -86,12 +106,13 @@ My PS5 and what I have:
 - firmware: [write your firmware here, e.g. 14.40 or 14.42]
 - PS5 IP address: [write your PS5's IP here, or tell Superbot to scan the LAN for it]
 - jailbreak already running on the console: [e.g. ElNino + kstuff; open ports: 9021 elfldr, 744 ps5debug, 2121 ftpsrv, 8084 Payload Manager]
-- GTA VI (PPSA38500) is installed and it launches.
+- GTA VI version / title ID: [write it here - on the PS5: highlight GTA VI > Options > Information > Version. Tested build: PPSA38500 v01.002.001 (fake-PKG install); the PS Store bought copy is PPSA01547]
+- GTA VI is installed and it launches.
 
 Goal: get Leonida Menu v0.7.1 loading and working on MY firmware, the same way it was done for 14.23.
 
 Please do this:
-1. Clone/download the repo on my PC and read README.md -> "Enable it on another firmware" and 14.23-PATCHES.md. Those are the checklist.
+1. Clone/download the repo on my PC and read README.md -> "Which GTA VI version this works on", "Enable it on another firmware" and 14.23-PATCHES.md. Those are the checklist. Check my GTA VI version first (PS5: highlight GTA VI > Options > Information > Version; the loader log line "pid ..., title PPSA38500, build 01.002.001 ok" show it too). Every 14.23 address in the repo is for PPSA38500 build 01.002.001 - if my game version or title ID is different, its code addresses need rebasing too (treat it as one more layer).
 2. Find my PS5 on the network and check which ports answer (9021, 744, 2121, 8084). Tell me what I need to load on the console for anything that is missing.
 3. Confirm my firmware version and get kstuff + ps5debug-NG running for it. (ps5debug-NG-14.23.elf is in the repo for 14.23; another firmware needs its own build.)
 4. With GTA VI running, read its load base through ps5debug (port 744) and compute slide = base - 0x400000. On 14.xx the base is random on every launch, so the loader has to be rebuilt per launch - leonida1423.py is the template.
@@ -102,6 +123,7 @@ Please do this:
 9. If something in the menu does not work (an option does nothing, says "Needs loader update", freezes or crashes the game) I will write it in WHAT-DOESNT-WORK.txt in the repo folder (and/or as a comment on the GitHub issue): the option name and what happened. Read that note, check loader.log / menu.log, find the cause and try to fix it, then write the fix in <firmware>-PATCHES.md and keep WHAT-DOESNT-WORK.txt updated.
 
 Notes:
+- GTA VI version matters: the 14.23 patches were verified only on PPSA38500 v01.002.001 (fake-PKG). Another game build or title ID moves the code around and the loader's build check can refuse to attach - so confirm my version and tell me what it is before patching.
 - Use ftpsrv (port 2121) for files back and forth and ps5debug (port 744) for live memory reads/writes. Poll ps5debug gently (about every 2 s) while a loader is starting so it doesn't race the loader.
 - Close other apps (YouTube, etc.) before launching GTA VI - the official loader can attach to another app's eboot.bin and then wait for Story Mode forever.
 - Ask me before changing anything on GitHub or deleting files.
@@ -153,7 +175,7 @@ Start now: check that my PS5 is online and tell me what is running on it.
 - **Close Game (CE-108255-1)** — when the Close game fix bit is on, the tool also write the 7-byte `SPACECHECK00.dat` probe bypass at game VA `0x69742c0` (`lea rbx,[rbp-0x1ac]` → `xor ebx,ebx ; jmp 0x6974710`). On 14.xx the game's save-space probe mount SAVEDATA00 read-write and never finish, so closing the game time out and show CE-108255-1. The bypass must be in memory before the probe run (~5 s after launch) — keep the tool running before you launch GTA VI.
 - **ps5debug polling** — the tool poll gently (2 s) after a launch is handled and re-send the loader if it die while GTA VI is still open, so it does not race the loader's own ps5debug commands.
 - **Another app open (YouTube, ...)** — the official loader pick the game process by build bytes, not by title id: with YouTube open next to GTA VI it attached to YouTube (PPSA01650) and waited there for Story Mode, so the menu never loaded. Close other apps before launching GTA VI; the tool now print a warning while another app's `eboot.bin` process is open, and tell you in the log tail if the loader went to the wrong process.
-- Only tested with **PPSA38500 v01.002.001**. Other GTA VI versions/title IDs (PPSA01547, PPSA29660) are untested.
+- Only tested with **PPSA38500 v01.002.001** (PS5: Options → Information → Version). Other GTA VI versions/title IDs (PPSA01547 = PS Store copy, PPSA29660; builds 01.000.000 / 01.001.000 / 01.003.001 ...) are untested and need a rebase — see [Which GTA VI version this works on](#which-gta-vi-version-this-works-on-read-this-first).
 - Loader is built per game launch; after restarting GTA VI the menu needs the tool running again.
 - Reboot / Rest Mode: the tool doesn't replace the jailbreak chain; re-run ElNino + kstuff + ps5debug as usual after a reboot.
 - Any option that does nothing, crashes, freezes or shows an odd message — that's exactly what we want to hear about: write it in [`WHAT-DOESNT-WORK.txt`](WHAT-DOESNT-WORK.txt) so it get checked and fixed.
@@ -165,7 +187,7 @@ Start now: check that my PS5 is online and tell me what is running on it.
 - Also open an issue here with:
 
 - your firmware (should be 14.23) and how you run the jailbreak
-- which GTA VI title/version you run
+- your GTA VI title ID and version (PS5: highlight GTA VI → Options (≡) → Information → Version — the tested build is **PPSA38500 v01.002.001**; the loader log also show `title PPSA38500, build 01.002.001 ok`)
 - what you pressed and what happened (screenshot of the console crash screen if any)
 - if ftpsrv (port 2121) is running: the files `/data/leonida/logs/loader.log` and `/data/leonida/logs/menu.log` from the PS5
 

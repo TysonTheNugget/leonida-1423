@@ -6,12 +6,13 @@ My PS5 and what I have:
 - firmware: [write your firmware here, e.g. 14.40 or 14.42]
 - PS5 IP address: [write your PS5's IP here, or tell Superbot to scan the LAN for it]
 - jailbreak already running on the console: [e.g. ElNino + kstuff; open ports: 9021 elfldr, 744 ps5debug, 2121 ftpsrv, 8084 Payload Manager]
-- GTA VI (PPSA38500) is installed and it launches.
+- GTA VI version / title ID: [write it here - on the PS5: highlight GTA VI > Options > Information > Version. Tested build: PPSA38500 v01.002.001 (fake-PKG install); the PS Store bought copy is PPSA01547]
+- GTA VI is installed and it launches.
 
 Goal: get Leonida Menu v0.7.1 loading and working on MY firmware, the same way it was done for 14.23.
 
 Please do this:
-1. Clone/download the repo on my PC and read README.md -> "Enable it on another firmware" and 14.23-PATCHES.md. Those are the checklist.
+1. Clone/download the repo on my PC and read README.md -> "Which GTA VI version this works on", "Enable it on another firmware" and 14.23-PATCHES.md. Those are the checklist. Check my GTA VI version first (PS5: highlight GTA VI > Options > Information > Version; the loader log line "pid ..., title PPSA38500, build 01.002.001 ok" show it too). Every 14.23 address in the repo is for PPSA38500 build 01.002.001 - if my game version or title ID is different, its code addresses need rebasing too (treat it as one more layer).
 2. Find my PS5 on the network and check which ports answer (9021, 744, 2121, 8084). Tell me what I need to load on the console for anything that is missing.
 3. Confirm my firmware version and get kstuff + ps5debug-NG running for it. (ps5debug-NG-14.23.elf is in the repo for 14.23; another firmware needs its own build.)
 4. With GTA VI running, read its load base through ps5debug (port 744) and compute slide = base - 0x400000. On 14.xx the base is random on every launch, so the loader has to be rebuilt per launch - leonida1423.py is the template.
@@ -22,6 +23,7 @@ Please do this:
 9. If something in the menu does not work (an option does nothing, says "Needs loader update", freezes or crashes the game) I will write it in WHAT-DOESNT-WORK.txt in the repo folder (and/or as a comment on the GitHub issue): the option name and what happened. Read that note, check loader.log / menu.log, find the cause and try to fix it, then write the fix in <firmware>-PATCHES.md and keep WHAT-DOESNT-WORK.txt updated.
 
 Notes:
+- GTA VI version matters: the 14.23 patches were verified only on PPSA38500 v01.002.001 (fake-PKG). Another game build or title ID moves the code around and the loader's build check can refuse to attach - so confirm my version and tell me what it is before patching.
 - Use ftpsrv (port 2121) for files back and forth and ps5debug (port 744) for live memory reads/writes. Poll ps5debug gently (about every 2 s) while a loader is starting so it doesn't race the loader.
 - Close other apps (YouTube, etc.) before launching GTA VI - the official loader can attach to another app's eboot.bin and then wait for Story Mode forever.
 - Ask me before changing anything on GitHub or deleting files.

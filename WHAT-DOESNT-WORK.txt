@@ -29,4 +29,4 @@ Things marked as not working on 14.23 (from README Known issues) - tick or add y
 - [ ] Anything else (write it below)
 
 My firmware: [write it here, e.g. 14.23]
-My GTA VI version / title ID: [e.g. PPSA38500 v01.002.001]
+My GTA VI version / title ID: [tested build: PPSA38500 v01.002.001 (fake-PKG install) - PS5: highlight GTA VI > Options > Information > Version; write yours if it differs]

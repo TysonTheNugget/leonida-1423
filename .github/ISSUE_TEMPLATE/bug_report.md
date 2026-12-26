@@ -9,7 +9,7 @@ labels: bug
 <!-- e.g. 14.23, 14.40, 14.42 - and how you run the jailbreak (ElNino + kstuff, ...) -->
 
 **GTA VI title ID / version:**
-<!-- e.g. PPSA38500 v01.002.001 -->
+<!-- PS5: highlight GTA VI > Options > Information > Version. Tested build: PPSA38500 v01.002.001 (fake-PKG install). The PS Store copy is PPSA01547 (untested). -->
 
 **What doesn't work (menu page > option):**
 <!-- e.g. Camera > Free cam, Model Changer > Animals > Cats, Misc > VI-Patches > No clothing -->
