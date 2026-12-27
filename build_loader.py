@@ -28,13 +28,69 @@ FW1423_HUNKS = [
 ]
 
 
-def _apply_fw1423(d):
+# ---------------- rebase plan (replayed on the console by the PS5 payload) ----------------
+# build(..., record=True) records every edit it makes as a small op list ("plan"). The on-console
+# daemon (ps5-payload/leonida1423d) replays the plan on the official ELF with the slide read from
+# ps5debug at each GTA VI launch - no capstone / Python needed on the console. gen_plan_data.py
+# turns the plan into the C header embedded in the payload.
+PLAN_MAGIC = b"L1423PL1"
+PLAN_ABS = 0     # set bytes:   u32 off, u32 len, bytes[len]
+PLAN_ADD32 = 1   # u32 at off = base + slide
+PLAN_ADD64 = 2   # u64 at off = base + slide
+PLAN_SUB32 = 3   # u32 at off = base - slide (base is the slide-0 value, e.g. -v & 0xffffffff)
+PLAN_SEAL = 4    # menu seal: u32 digest_fo, u32 hash_fo, u32 hash_len, u32 blob_fo, u32 salt, u32 plain_len, bytes plain
+PLAN_SEAL_SALT = 0x4c5a4b31
+
+
+class Plan:
+    """Edit log of build(): replay it on the official ELF with any slide."""
+
+    def __init__(self):
+        self.ops = []
+
+    def abs(self, off, data):
+        self.ops.append((PLAN_ABS, off, bytes(data)))
+
+    def add32(self, off, base):
+        self.ops.append((PLAN_ADD32, off, base & 0xFFFFFFFF))
+
+    def add64(self, off, base):
+        self.ops.append((PLAN_ADD64, off, base & 0xFFFFFFFFFFFFFFFF))
+
+    def sub32(self, off, base):
+        self.ops.append((PLAN_SUB32, off, base & 0xFFFFFFFF))
+
+    def seal(self, digest_fo, hash_fo, hash_len, blob_fo, plain):
+        self.ops.append((PLAN_SEAL, digest_fo, hash_fo, hash_len, blob_fo, PLAN_SEAL_SALT, bytes(plain)))
+
+    def encode(self):
+        out = bytearray(PLAN_MAGIC)
+        out += struct.pack("<I", len(self.ops))
+        for op in self.ops:
+            k = op[0]
+            if k == PLAN_ABS:
+                out += struct.pack("<BII", k, op[1], len(op[2])) + op[2]
+            elif k in (PLAN_ADD32, PLAN_SUB32):
+                out += struct.pack("<BII", k, op[1], op[2])
+            elif k == PLAN_ADD64:
+                out += struct.pack("<BIQ", k, op[1], op[2])
+            elif k == PLAN_SEAL:
+                out += struct.pack("<BIIIIII", k, op[1], op[2], op[3], op[4], op[5], len(op[6])) + op[6]
+            else:
+                raise AssertionError(k)
+        out += hashlib.sha256(bytes(out)).digest()  # footer: sha256 of everything above
+        return bytes(out)
+
+
+def _apply_fw1423(d, plan=None):
     """Turn the official 0.7.1 loader into the 14.23 base build (in place)."""
     for off, old, new in FW1423_HUNKS:
         cur = bytes(d[off:off + len(old)])
         if cur != old:
             raise AssertionError(("loader firmware patch mismatch", hex(off), cur.hex(), old.hex()))
         d[off:off + len(new)] = new
+        if plan is not None:
+            plan.abs(off, new)
 
 
 def _load_src():
@@ -56,20 +112,23 @@ FPS_TAB_FILE=0x9a11d0    # 4 records x 0x20: +0x00 site VA
 # rodata signature table used by the game-detection loop (VA 0x99d3e0, 6 rows x 24 bytes: {u64 addr, u32 size, u32 pad, u64 0})
 TABLE_6_VA=0x99d3e0
 TABLE_6_ORIG=[0x401050,0x707c1d0,0xa6cafe8,0xa6caff8,0xa7df598,0xa7df5a8]
-def build(slide, bypass_filter=True, out=None, bypass_fingerprint=False, skip_anchor_loop=True):
+def build(slide, bypass_filter=True, out=None, bypass_fingerprint=False, skip_anchor_loop=True, record=False):
     d=_load_src()
-    _apply_fw1423(d)
+    plan = Plan() if record else None
+    _apply_fw1423(d, plan)
     counts={}
     for i,orig in enumerate(TABLE_6_ORIG):
         fo=TABLE_6_VA+0x4000+i*24
         assert struct.unpack_from("<Q",d,fo)[0]==orig, (hex(fo), hex(orig))
         struct.pack_into("<Q",d,fo,(orig+slide)&0xFFFFFFFFFFFFFFFF)
+        if plan is not None: plan.add64(fo, orig)
     for v in ANCHORS:
         pat=struct.pack("<I",v); pos=0; n=0
         while True:
             i=d.find(pat,pos,0x8efb90)
             if i<0: break
             d[i:i+4]=struct.pack("<I",(v+slide)&0xFFFFFFFF); pos=i+4; n+=1
+            if plan is not None: plan.add32(i, v)
         counts[v]=n
     # data tables holding 13.60 game addresses: slide them too (menu code-hook records + 60 FPS sites)
     for i in range(13):
@@ -78,16 +137,20 @@ def build(slide, bypass_filter=True, out=None, bypass_fingerprint=False, skip_an
             v = struct.unpack_from("<Q", d, o + off)[0]
             if 0x400000 <= v < 0xebc8000:
                 struct.pack_into("<Q", d, o + off, (v + slide) & 0xFFFFFFFFFFFFFFFF)
+                if plan is not None: plan.add64(o + off, v)
     for i in range(4):
         o = FPS_TAB_FILE + i * 0x20
         v = struct.unpack_from("<Q", d, o)[0]
         if 0x400000 <= v < 0xebc8000:
             struct.pack_into("<Q", d, o, (v + slide) & 0xFFFFFFFFFFFFFFFF)
+            if plan is not None: plan.add64(o, v)
     # 0xf5ce: mov ecx, 0x401043 - trampoline jmp target constant (0x401050-0xd) also needs the slide
     assert d[0x135ce]==0xb9 and struct.unpack_from("<I",d,0x135cf)[0]==0x401043, (hex(d[0x135ce]), d[0x135cf:0x135d3].hex())
     struct.pack_into("<I",d,0x135cf,(0x401043+slide)&0xFFFFFFFF)
+    if plan is not None: plan.add32(0x135cf, 0x401043)
     assert d[0x10f46:0x10f4a]==struct.pack("<I",0xf0000000), d[0x10f46:0x10f4a].hex()
     d[0x10f46:0x10f4a]=struct.pack("<I",(-(0x10000000+slide))&0xFFFFFFFF)
+    if plan is not None: plan.sub32(0x10f46, 0xf0000000)
 
     # 0x156c0 code-patch helper has un-slid image bounds (0x401000 .. 0x936c000):
     # on 14.23 (base 0x3e0bc000) every game address is above 0x936c000 -> 'script hook write failed'
@@ -95,32 +158,40 @@ def build(slide, bypass_filter=True, out=None, bypass_fingerprint=False, skip_an
     assert struct.unpack_from("<I", d, 0x156fd + 0x4000)[0] == 0x936c000, hex(struct.unpack_from("<I", d, 0x156fd + 0x4000)[0])
     struct.pack_into("<I", d, 0x156ee + 0x4000, (0x401000 + slide) & 0xFFFFFFFF)
     struct.pack_into("<I", d, 0x156fd + 0x4000, (0x936c000 + slide) & 0xFFFFFFFF)
+    if plan is not None:
+        plan.add32(0x156ee + 0x4000, 0x401000)
+        plan.add32(0x156fd + 0x4000, 0x936c000)
     if bypass_filter:
         # 0x15d13 test rax,rax (48 85 c0); 0x15d16 je 0x15e10 (0f 84 f4 00 00 00)
         assert d[0x15d13:0x15d1c]==bytes.fromhex("4885c00f84f4000000"), d[0x15d13:0x15d1c].hex()
         d[0x15d16:0x15d1c]=b"\x90"*6
+        if plan is not None: plan.abs(0x15d16, b"\x90"*6)
     if bypass_fingerprint:
         # 0xcca3 test ecx,ecx (85 c9); 0xcca5 jne 0xcae0 (0f 85 35 fe ff ff) -> jmp 0xcae0
         assert d[0x10ca3:0x10cab]==bytes.fromhex("85c90f8535feffff"), d[0x10ca3:0x10cab].hex()
         d[0x10ca3:0x10cab]=bytes.fromhex("e938000000909090")
+        if plan is not None: plan.abs(0x10ca3, bytes.fromhex("e938000000909090"))
     if skip_anchor_loop:
         # 0xcaf7 lea r13,[r12+r12*2] (4f 8d 2c 64); ... -> jmp 0xcdc9 (skip the 6-region fingerprint loop)
         assert d[0x10af7:0x10aff]==bytes.fromhex("4f8d2c64488d05de"), d[0x10af7:0x10aff].hex()
         d[0x10af7:0x10aff]=bytes.fromhex("e9cd020000909090")
+        if plan is not None: plan.abs(0x10af7, bytes.fromhex("e9cd020000909090"))
     # E-31 self-integrity gate (VA 0xe18e, file 0x1218e): the loader SHA-256s the embedded menu ELF
     # (file 0xa6b160..0xc03328) and requires it to match a signed digest (constant 0xa514d0 + .leonida_tag).
     # Our menu rebase changes those bytes, so bypass it: test eax,eax ; je 0xe1b6  ->  jmp 0xe1b6
     assert d[0x1218e:0x12192] == bytes.fromhex("85c07424"), d[0x1218e:0x12192].hex()
     d[0x12190] = 0xEB
-    MENU_INFO = _menu_rebase(d, slide)
-    MENU_INFO.update(_menu_data_rebase(d, slide))
-    MENU_INFO.update(_menu_resolver_slide(d, slide))
-    MENU_INFO.update(_menu_seal_fix(d))
-    MENU_INFO.update(_menu_testflag_fix(d))
+    if plan is not None: plan.abs(0x12190, b"\xeb")
+    MENU_INFO = _menu_rebase(d, slide, plan)
+    MENU_INFO.update(_menu_data_rebase(d, slide, plan))
+    MENU_INFO.update(_menu_resolver_slide(d, slide, plan))
+    MENU_INFO.update(_menu_seal_fix(d, plan))
+    MENU_INFO.update(_menu_testflag_fix(d, plan))
     counts["menu"] = MENU_INFO
-    counts["vipatch"] = _vi_patch_rebase(d, slide)
+    counts["vipatch"] = _vi_patch_rebase(d, slide, plan)
     data=bytes(d)
     if out: open(out,"wb").write(data)
+    if record: counts["plan"] = plan.encode()
     return data, counts
 
 # --- VI-Patches (menu Misc -> VI-Patches): the loader carries 22 patch descriptors in its own
@@ -190,7 +261,7 @@ def vi_patch_rebase_count(slide):
     return counts
 
 
-def _vi_patch_rebase(d, slide):
+def _vi_patch_rebase(d, slide, plan=None):
     rel = _loader_relocs(d)
     n = 0
     for i in range(VI_PATCH_N):
@@ -206,6 +277,7 @@ def _vi_patch_rebase(d, slide):
                 if addr + sz > 0x936c000:
                     raise AssertionError(("vi-patch record out of image", hex(addr), hex(sz)))
                 struct.pack_into("<Q", d, fo, (addr + slide) & 0xFFFFFFFFFFFFFFFF)
+                if plan is not None: plan.add64(fo, addr)
                 n += 1
     if n != VI_PATCH_TOTAL_GAME_RECORDS:
         raise AssertionError(("vi-patch game record count", n))
@@ -287,7 +359,7 @@ def _wrapper_id_insns(insns):
                     break
     return ids
 
-def _menu_rebase(d, slide):
+def _menu_rebase(d, slide, plan=None):
     from capstone import Cs, CS_ARCH_X86, CS_MODE_64
     from capstone.x86_const import X86_OP_IMM, X86_OP_MEM, X86_OP_REG, X86_REG_RIP
     code = bytes(d[MENU_TEXT_OFF:MENU_TEXT_OFF + MENU_TEXT_SIZE])
@@ -335,10 +407,12 @@ def _menu_rebase(d, slide):
                 if v + slide >= 0x80000000:
                     raise AssertionError(("neg disp slide overflow", hex(v), hex(slide)))
                 struct.pack_into("<I", d, foff, (-(v + slide)) & 0xFFFFFFFF)
+                if plan is not None: plan.sub32(foff, (-v) & 0xFFFFFFFF)   # base = the slide-0 value
             else:
                 if cur != (v & 0xFFFFFFFF):
                     raise AssertionError((hex(foff), hex(cur), hex(v)))
                 struct.pack_into("<I", d, foff, (v + slide) & 0xFFFFFFFF)
+                if plan is not None: plan.add32(foff, v)
             patched += 1
     base = (0x400000 + slide) & 0xFFFFFFFF
     cur = struct.unpack_from("<I", d, MENU_TEXT_OFF + MENU_WRAPPER_BASE_SITE + 2)[0]
@@ -375,7 +449,7 @@ MENU_RESOLVER_KEY = 0x199b50
 MENU_RESOLVER_CAVE = 0x193d00  # unused 896-byte zero gap between .rodata (0x193c80) and .dynamic (0x194000); whole image is mapped RWX
 MENU_RESOLVER_RESUME = 0x89183  # movabs rcx, 0xffff800000000000
 
-def _menu_resolver_slide(d, slide):
+def _menu_resolver_slide(d, slide, plan=None):
     """Resolver 0x89179 does rdx = rdi ^ key; rax = [rdx]. On the unmodified 13.60 menu the key is 0
     and rdi is a 13.60-layout address. Our 14.23 rebase slid every other id, so the resolver ids stay
     13.60-layout and the resolver must add the slide itself (same as the 0x88acd wrapper adds the base).
@@ -404,9 +478,15 @@ def _menu_resolver_slide(d, slide):
     wz = MENU_OFF + 0x1000 + 0x88b2b
     assert d[wz:wz + 7] == bytes.fromhex("4833051e101100"), d[wz:wz + 7].hex()
     d[wz:wz + 7] = b"\x90" * 7
+    if plan is not None:
+        plan.abs(cave_fo, bytes(cave[:6]))        # mov rdx, rdi ; add rdx, imm32
+        plan.add32(cave_fo + 6, 0)                # imm32 = slide
+        plan.abs(cave_fo + 10, bytes(cave[10:15]))  # jmp back
+        plan.abs(entry, jmp)
+        plan.abs(wz, b"\x90" * 7)
     return {"resolver_slide": 1, "wrapper_nokey": 1}
 
-def _menu_data_rebase(d, slide):
+def _menu_data_rebase(d, slide, plan=None):
     n = 0
     for va, orig in MENU_DATA_QWORDS.items():
         fo = MENU_OFF + 0x1000 + va
@@ -414,6 +494,7 @@ def _menu_data_rebase(d, slide):
         if cur != orig:
             raise AssertionError(("menu data qword", hex(va), hex(cur), hex(orig)))
         struct.pack_into("<Q", d, fo, (orig + slide) & 0xFFFFFFFFFFFFFFFF)
+        if plan is not None: plan.add64(fo, orig)
         n += 1
     for va, orig in MENU_DATA_DWORDS.items():
         fo = MENU_OFF + 0x1000 + va
@@ -421,6 +502,7 @@ def _menu_data_rebase(d, slide):
         if cur != orig:
             raise AssertionError(("menu data dword", hex(va), hex(cur), hex(orig)))
         struct.pack_into("<I", d, fo, (orig + slide) & 0xFFFFFFFF)
+        if plan is not None: plan.add32(fo, orig)
         n += 1
     return {"menu_data_slots": n}
 
@@ -437,7 +519,7 @@ MENU_SEAL_FNV = 0x87569d75
 MENU_SEAL_PLAIN = bytes.fromhex(
     "4d61646520427920416c65785a65726f0068747470733a2f2f676f6f646665656c696e67732e6363003c7020616c69676e3d2200223e3c666f6e7420666163653d2224666f6e7400222073697a653d22002220636f6c6f723d2200223e003c2f666f6e743e3c2f703e00000000000000")
 
-def _menu_seal_fix(d):
+def _menu_seal_fix(d, plan=None):
     import hashlib
     off, ln = struct.unpack_from("<II", d, MENU_TEXT_OFF + MENU_SEAL_OFF)
     digest = hashlib.sha256(bytes(d[MENU_TEXT_OFF + off:MENU_TEXT_OFF + off + ln])).digest()
@@ -451,6 +533,8 @@ def _menu_seal_fix(d):
     for x in (p ^ k for p, k in zip(newblob, ks)):
         h = ((h ^ x) * 0x1000193) & 0xFFFFFFFF
     assert h == MENU_SEAL_FNV, hex(h)
+    if plan is not None:
+        plan.seal(fo, MENU_TEXT_OFF + off, ln, MENU_TEXT_OFF + MENU_SEAL_BLOB, MENU_SEAL_PLAIN)
     return {"seal_digest": digest.hex()[:12], "seal_blob": 1}
 
 
@@ -460,10 +544,11 @@ def _menu_seal_fix(d):
 # page (id 0xf3) every frame. Patch the menu's check (0x88d1b: jne 0x88d1e -> nop) so it never set the flag.
 MENU_TESTFLAG_SITE = 0x88d1b
 
-def _menu_testflag_fix(d):
+def _menu_testflag_fix(d, plan=None):
     fo = MENU_TEXT_OFF + MENU_TESTFLAG_SITE
     assert d[fo:fo + 2] == bytes([0x75, 0x01]), d[fo:fo + 2].hex()
     d[fo:fo + 2] = bytes([0x90, 0x90])
+    if plan is not None: plan.abs(fo, bytes([0x90, 0x90]))
     return {"testflag_nop": 1}
 
 

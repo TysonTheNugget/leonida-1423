@@ -40,7 +40,7 @@ The PS Store bought copy (`PPSA01547`, the 30-day-DRM download) is a different t
 
 On firmware 14.23 GTA VI (`eboot.bin`) is loaded at a **different random base address on every launch** (ASLR), while the loader and its embedded menu were linked for the old fixed base `0x400000` (13.60). So a single static ELF cannot work for everybody.
 
-`leonida1423.py` does the per-launch work for you:
+`leonida1423.py` does the per-launch work for you — or, with no PC at all, **`ps5-payload/leonida1423d.elf`** does the same on the PS5 ([No PC: the on-console daemon](#no-pc-the-on-console-daemon-ps5-payload)):
 
 1. finds GTA VI (`eboot.bin`) through ps5debug-NG (port 744)
 2. reads its load address → `slide = base - 0x400000`
@@ -48,6 +48,18 @@ On firmware 14.23 GTA VI (`eboot.bin`) is loaded at a **different random base ad
 4. sends the ELF to the console's elfldr (port 9021)
 5. applies the two live patches the menu needs (menu-open destructor stubs)
 6. prints the tail of `/data/leonida/logs/loader.log` when ftpsrv is reachable
+
+## No PC: the on-console daemon (`ps5-payload/`)
+
+`leonida1423.py` needs a PC running to catch each GTA VI launch. **`ps5-payload/leonida1423d.elf`** does
+the same work **on the PS5 itself** (no PC, no network): it waits for GTA VI through ps5debug, measures
+the launch's ASLR base, replays the embedded rebase plan on the official loader ELF, sends the rebuilt
+loader to elfldr and applies the live patches — the whole per-launch job, on the console.
+
+Setup (once): upload the **official** `LeonidaLoader_v0.7.1.elf` (repo root, sha256 `c9742632…`) to
+`/data/leonida1423/LeonidaLoader_v0.7.1.elf` and send `ps5-payload/leonida1423d.elf` to elfldr (:9021)
+or add it to your Payload Manager autoload list after ps5debug-NG. Then just launch GTA VI → Story Mode.
+Log: `/data/leonida1423/daemon.log`. Details and rebuild/test instructions: [`ps5-payload/README.md`](ps5-payload/README.md).
 
 ## What you need
 
@@ -159,6 +171,7 @@ Start now: check that my PS5 is online and tell me what is running on it.
 | File | What it is |
 |---|---|
 | `leonida1423.py` | The tool you run on your PC. Handles one launch (or watch mode). |
+| `ps5-payload/leonida1423d.elf` | On-console daemon: the same per-launch job running on the PS5 itself (no PC) — needs the official `LeonidaLoader_v0.7.1.elf` at `/data/leonida1423/` on the console. See [No PC: the on-console daemon](#no-pc-the-on-console-daemon-ps5-payload) and [`ps5-payload/README.md`](ps5-payload/README.md). |
 | `build_loader.py` | The 14.23 patch pipeline: official loader ELF → loader ELF built for a given game slide. |
 | `LeonidaLoader_v0.7.1.elf` | Official, unmodified Leonida loader v0.7.1 by AlexZero (sha256 `c9742632003c7fa05a2c5fd17c2bd7265b35b3653144b91c15c639babd41abbc`). Included so the tool works out of the box; all rights belong to the author. |
 | `ps5debug-NG-14.23.elf` | ps5debug-NG rebuilt for 14.23 (required: the Leonida loader talks to it on port 744). From Fenix46/ps5debug-NG's 14.xx branch, sha256 `85982b087dfced385c6bb715ca9a4098908a69ea848a9fed7e580677af5f06ff`. |

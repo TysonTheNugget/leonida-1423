@@ -2,3 +2,5 @@ __pycache__/
 *.pyc
 LeonidaLoader_14.23.elf
 *.log
+ps5-payload/test_plan_apply
+ps5-payload/*.o
