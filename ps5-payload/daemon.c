@@ -529,10 +529,29 @@ static int read_pid_file(void) {
     return (int)p;
 }
 
+static int pid_in_list(uint32_t pid, const uint32_t *list, int n) {
+    int i;
+    for (i = 0; i < n; i++) if (list[i] == pid) return 1;
+    return 0;
+}
+
+static uint32_t find_new_payload_pid(uint32_t mypid, const uint32_t *before, int nbefore) {
+    proc_info procs[512];
+    int n = pd_proclist(procs, 512);
+    int i;
+    if (n < 0) return 0;
+    for (i = 0; i < n; i++) {
+        if (procs[i].pid != mypid && strcmp(procs[i].name, "payload.elf") == 0 &&
+            !pid_in_list(procs[i].pid, before, nbefore))
+            return procs[i].pid;
+    }
+    return 0;
+}
+
 int main(void) {
     uint32_t mypid = (uint32_t)getpid();
     uint32_t last_pid = 0, last_other = 0;
-    int handled_once = 0;
+    uint32_t our_loader_pid = 0;
     int rearms = 0;
     int offline = 0;
     int i;
@@ -585,7 +604,7 @@ int main(void) {
 
     for (;;) {
         proc_info procs[512];
-        uint32_t eb[8], pl[8];
+        uint32_t eb[8], pl[32];
         int neb = 0, npl = 0;
         int n = pd_proclist(procs, 512);
         if (n < 0) {
@@ -611,7 +630,7 @@ int main(void) {
                     eb[neb++] = procs[i].pid;
                 }
             } else if (procs[i].pid != mypid && strcmp(procs[i].name, "payload.elf") == 0) {
-                if (npl < 8) pl[npl++] = procs[i].pid;
+                if (npl < 32) pl[npl++] = procs[i].pid;
             }
         }
 
@@ -625,39 +644,29 @@ int main(void) {
         }
 
         if (eb[0] == last_pid) {
-            if (npl == 0 && rearms < 3) {
+            if (our_loader_pid != 0 && !pid_in_list(our_loader_pid, pl, npl) && rearms < 3) {
                 rearms++;
-                dlog("the loader is not running while GTA VI is still open, sending it again (%d/3)", rearms);
-                attach(eb[0]);
+                dlog("our loader pid %u exited while GTA VI is still open, sending it again (%d/3)", our_loader_pid, rearms);
+                if (attach(eb[0]))
+                    our_loader_pid = find_new_payload_pid(mypid, pl, npl);
             }
             sleep_ms(2000);
             continue;
         }
 
-        if (npl > 0 && !handled_once && last_pid == 0) {
-            uint64_t base = 0;
-            dlog("GTA VI pid %u and a loader (payload.elf pid %u) are already running; re-applying the menu-open patches",
-                 eb[0], pl[0]);
-            if (pd_find_base(eb[0], &base) && base >= LEONIDA_GAME_BASE)
-                patch_menu_open(eb[0], (uint32_t)(base - LEONIDA_GAME_BASE));
-            last_pid = eb[0];
-            handled_once = 1;
-            rearms = 0;
-            sleep_ms(2000);
-            continue;
-        }
-
-        if (npl > 0) {
-            for (i = 0; i < npl; i++) {
-                int ok = pm_kill(pl[i]);
-                dlog("old loader pid %u: %s", pl[i], ok ? "stopped via Payload Manager" : "could not stop (continuing anyway)");
-                sleep_ms(300);
-            }
+        /* Only stop our own previous LeonidaLoader process, never other payload.elf daemons (e.g. ViceTuner) */
+        if (our_loader_pid != 0 && pid_in_list(our_loader_pid, pl, npl)) {
+            int ok = pm_kill(our_loader_pid);
+            dlog("old loader pid %u: %s", our_loader_pid, ok ? "stopped via Payload Manager" : "could not stop (continuing anyway)");
+            our_loader_pid = 0;
+            sleep_ms(300);
         }
 
         if (attach(eb[0])) {
+            our_loader_pid = find_new_payload_pid(mypid, pl, npl);
+            if (our_loader_pid)
+                dlog("tracked LeonidaLoader pid %u", our_loader_pid);
             last_pid = eb[0];
-            handled_once = 1;
             rearms = 0;
         }
         sleep_ms(500);

@@ -2,8 +2,8 @@
 # Host simulation of leonida1423d inside the build container (no PS5 needed).
 # Run from the ps5-payload directory:  sh sim/run_sim.sh [sha_slide1] [sha_slide2]
 set -e
-H1="${1:-a46c332968f3dcdfa8ce1417a2cb823235394f73fec43818bb3c89f3a4f320fb}"
-H2="${2:-2abdeff0ca4e8cd48f9c9365ec243280d5f2f4d37c530d307bddac6dd832e441}"
+H1="${1:-32ea4456ba3839fbdedc9dc2767150ac53e2b083b963161d6cdc450d7966f9ce}"
+H2="${2:-587573972a57ee63e880d32cf5745df974c6e9b8fabd285227627969e511a909}"
 WORK=/tmp/l1423
 rm -rf "$WORK"; mkdir -p "$WORK"
 cp ../LeonidaLoader_v0.7.1.elf "$WORK/LeonidaLoader_v0.7.1.elf"

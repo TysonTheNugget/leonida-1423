@@ -296,21 +296,95 @@ MENU_WRAPPER = 0x88acd
 MENU_WRAPPER_BASE_SITE = 0x88b36
 MENU_RESOLVER = 0x89179   # second id-resolver: [rdi ^ key] table lookup (crash rip 0x920048918d)
 MENU_MAX_IMG = 0xebc8000  # upper bound of the 13.60 game image (checked by menu code); above = constants
-# Instructions whose immediate is a 32-bit script-name hash, not a game address (the generic slide range
-# 0x400000..0xebc8000 overlaps joaat hashes). 0xd8c28: mov qword [rbp-0xa0], 0x19286a9 - the camera script
-# hash passed to game native 0x6b1bc70; sliding it to 0x4b74c6a9 made the lookup fail -> invalid handle ->
-# "The game refused the camera" (2026-12-25 03:53). Confirmed in the game's live script hash table.
-MENU_HASH_KEEP = {0xd8c28}
-MENU_CONSTS = {0xffffff, 0xfffffff, 0x1000193, 0x4000080, 0x4000081, 0xbed83b, 0xfff000, 0x1fffff0,
-               0x420000, 0x460000, 0x490000, 0x4a0000, 0x4b0000, 0x4f0000, 0x510000, 0x520000, 0x540000,
-               0xff0000, 0x7fe0000, 0x1000000, 0x2480000, 0x500000, 0x4000000, 0x8000000, 0xfc00001}
+# Instructions whose immediate is a non-address constant (32-bit hash, range/handle/timer bound,
+# struct flag, packed UI header, or fixed-point math constant) that happens to fall in 0x400000..0xebc8000.
+MENU_HASH_KEEP = {
+    0xd8c28,   # mov qword [rbp-0xa0], 0x19286a9 - camera script hash passed to 0x6b1bc70
+    # Pointer/handle/timer/cap bounds (sliding widens safety checks by +slide or breaks timers):
+    0x376a,    # cmp rax, 0xa7d8c0       (range width after sub)
+    0x27454,   # cmp rax, 0x1623fff      (vtable range width after lea rax,[rdx-0x936c000])
+    0x2ce51,   # cmp eax, 0xfffffd       (handle upper bound in main tick)
+    0x3c861,   # cmp r10, 0x4c4b40       (5s microsecond timer: 5,000,000 us)
+    0x3c954,   # cmp rdi, 0x3938700      (60s microsecond timer: 60,000,000 us)
+    0x3ca54,   # cmp rdi, 0x17d7840      (25s microsecond timer: 25,000,000 us)
+    0x43945,   # cmp rcx, 0x989298       (9,999,000 decimal cap)
+    0xabc59,   # cmp edx, 0xfffffd       (handle upper bound)
+    0xac13d,   # cmp rdi, 0xe4e1bf       (range width: 14,999,999)
+    0xb796d,   # cmp ecx, 0xfffffe       (handle upper bound)
+    0xe9192,   # cmp rcx, 0x7ffffff      (range width)
+    0xed2a8,   # cmp rcx, 0x8f6bfff      (.text size width after lea rcx,[rax-0x400000])
+    # Struct flags, slot tags, probe masks, packed UI headers, fixed-point / float bit math:
+    0x5b911,   # mov dword [rax+0xec], 0x7ffffff
+    0x6f9c0,   # cmp edi, 0x1000001
+    0x6f9d7,   # mov dword [rbp-0x2a0], 0x1000001
+    0x7ca26,   # mov dword [r13], 0x1ffffff
+    0x7d121,   # mov dword [rsp+0x10], 0x1ffffff
+    0x10493c,  # push 0x1ffffff
+    0xddaf5, 0xde799, 0xde7c9, 0xe1a51,  # mov qword [rbx], 0x2000003 (UI packed header)
+    0xdea16,   # mov qword [rbx], 0x480004 (UI packed header)
+    0x75947, 0x75959, 0x759be, 0x759d0,  # fixed-point math constants (0x443880, 0x3ed60b0, 0x3ffc968, 0x3ff7793)
+    0xb79ad,   # add eax, 0x7f8000       (float exponent bit math)
+    # 32-bit JOAAT hashes, split hash addends, 3-char tags, RGB compare:
+    0x2e73, 0x3375,    # 0x7b8beaf
+    0x14aa9,           # lea r14, [rax+0xa043c43] (0xbf800000 + 0xa043c43 = 0xc9843c43)
+    0x2dda2,           # cmp ecx, 0x535732 ("2WS")
+    0x350e0, 0x9d0ce,  # 0x904117
+    0x52867,           # 0xf2bfe2
+    0x58d99,           # add rax, 0x88925a9 (0x90838a13 + 0x88925a9 = 0x990cafbc)
+    0x704ec,           # 0x7cbec0f
+    0x7d790,           # 0x794c279
+    0x88a74,           # 0x8bd758c
+    0xc0b9f, 0xc0ba7, 0xc0c54,  # 0x83e46a4, 0xc6e5db4, 0x19332a3
+    0xc93cd,           # 0xdca6e6
+    0xce64e,           # 0xc5b4035
+    0xe19c2,           # 0x10bda73
+    0xe21f3, 0xe220b, 0xe2337,  # 0x6c0ba6f, 0xd109c91, 0xc8d8754 (hash switch)
+    0xfd8b7,           # cmp eax, 0xededf0 (RGB #ededf0 after and eax, 0xffffff)
+}
+MENU_CONSTS = {
+    0xffffff, 0xfffffff, 0x1000193, 0x4000080, 0x4000081, 0xbed83b, 0xfff000, 0x1fffff0,
+    0x420000, 0x460000, 0x490000, 0x4a0000, 0x4b0000, 0x4f0000, 0x510000, 0x520000, 0x540000,
+    0xff0000, 0x7fe0000, 0x1000000, 0x2480000, 0x500000, 0x4000000, 0x8000000, 0xfc00001,
+    # 32-bit JOAAT hashes appearing at multiple sites (including Jason's model hash 0x072b3ff4):
+    0x072b3ff4, 0x0b98d9aa, 0x01c46ad2, 0x08171d92, 0x066532dd, 0x02874ce7,
+    0x05a6c39d, 0x0334bb5e, 0x00df3c93, 0x0985827f,
+    # UI / HUD RGB color literals (24-bit 0xRRGGBB):
+    0x5492ad, 0x5a3a1a, 0x5ccb4a, 0x5ce07a, 0x5f6368, 0x6a4408, 0x6cff7a, 0x6ee7a0,
+    0x70a8ff, 0x7cc4ff, 0x7d7d7d, 0x7fd0d0, 0x80868b, 0x888888, 0x8a0b18, 0x8a4512,
+    0x8a5a0a, 0x8a8a8a, 0x969696, 0x97c07b, 0x9e0f1e, 0xa01020, 0xacadb4, 0xb4b4b4,
+    0xb4bec8, 0xb4c8ff, 0xb5651d, 0xc8142a, 0xc88a00, 0xc9d6ea, 0xcfe8e8, 0xd02828,
+    0xd7853a, 0xd81e30, 0xd8303a, 0xd9a21b, 0xdadce0, 0xe0203a, 0xe080ff, 0xe2b53e,
+    0xe37fa8, 0xe4e4e4, 0xe8323f, 0xeef4ff, 0xf08a1c, 0xf1f3f4, 0xf4c542, 0xf4f8ff,
+    0xf5f5f5, 0xf9f9f9, 0xff00ff, 0xff4b4b, 0xff5050, 0xff5a50, 0xff6ec7, 0xffa040,
+    0xffa51f, 0xffc83c, 0xffd23c, 0xffe070, 0xffe08a, 0xffe9a0, 0xfff3b0, 0xfff6d0,
+    0xfff8f0,
+}
+
+# Helpers that accept a native handler ID in a non-rdi argument register and forward it to 0x88acd thunks:
+#   0xb56f6(obj, id, ...) -> 0x89240
+#   0xbd9fc(arg, id)      -> 0x9650d -> 0x8927b -> 0x89240
+#   0xc12a1(a, b, c, id, ...) -> 0xc1274 -> 0x89240
+MENU_ID_ARG_HELPERS = {
+    0xb56f6: ("rsi", "esi"),
+    0xbd9fc: ("rsi", "esi"),
+    0xc12a1: ("rcx", "ecx"),
+}
+
+_REG_FAMILIES = {
+    "rax": ("rax", "eax"), "eax": ("rax", "eax"),
+    "rcx": ("rcx", "ecx"), "ecx": ("rcx", "ecx"),
+    "rdx": ("rdx", "edx"), "edx": ("rdx", "edx"),
+    "rbx": ("rbx", "ebx"), "ebx": ("rbx", "ebx"),
+    "rsi": ("rsi", "esi"), "esi": ("rsi", "esi"),
+    "rdi": ("rdi", "edi"), "edi": ("rdi", "edi"),
+}
+
 
 def _wrapper_id_insns(insns):
-    """mov/lea edi/rdi,<id> instructions whose value is passed to an id-resolver helper (0x88acd wrapper,
-    0x89179 xor-key table lookup). Ids are 13.60-layout offsets the helper adds the base to, so they must stay un-slid.
-    The wrapper (0x88b2b) computes rax = id xor key + game_base and calls it, so the id must stay un-slid.
-    Direct callers were caught before; the ones routed through wrapper thunks (0x89247, 0x8927b, ...) were slid
-    by +slide and double-added the base (crash rip 0x789741d0 on 14.23, 2026-12-25)."""
+    """mov/lea instructions whose value is passed as an un-slid offset/id to the 0x88acd wrapper
+    or 0x89179 resolver (directly, through thunks, through cmov* selection, or via non-rdi helper args).
+    The wrapper and resolver add the runtime base/slide themselves, so sliding these IDs double-adds
+    the slide and causes an immediate SIGSEGV when the branch executes."""
     from capstone.x86_const import X86_OP_IMM, X86_OP_REG, X86_OP_MEM
     addr2idx = {ins.address: k for k, ins in enumerate(insns)}
     callers = {}
@@ -325,7 +399,8 @@ def _wrapper_id_insns(insns):
             if tgt in thunks or tgt not in addr2idx:
                 continue
             idx = addr2idx[tgt]
-            blk = insns[idx:idx + 24]
+            # Scan up to 80 insns so larger thunks like 0xd54d6 (-> 0x89247) are included.
+            blk = insns[idx:idx + 80]
             for j in blk:
                 if j.mnemonic in ("call", "jmp") and j.operands and j.operands[0].type == X86_OP_IMM and j.operands[0].imm in thunks:
                     ok = True
@@ -342,22 +417,70 @@ def _wrapper_id_insns(insns):
                 if j.mnemonic == "ret":
                     break
     ids = set()
+
+    def trace_reg_back(call_idx, init_regs):
+        # Track the set of candidate registers that may hold the ID (handles cmov* chains like
+        # mov eax, id1; mov ecx, id2; cmove rcx, rax; mov edi, id3; cmovne rdi, rcx; call 0x88acd).
+        wanted = set(init_regs)
+        for k in range(call_idx - 1, max(0, call_idx - 60), -1):
+            if not wanted:
+                break
+            i = insns[k]
+            if i.mnemonic in ("ret", "jmp") or i.mnemonic.startswith("call"):
+                break
+            if not i.operands or i.operands[0].type != X86_OP_REG:
+                continue
+            dst = i.reg_name(i.operands[0].reg)
+            if dst not in wanted:
+                continue
+            fam = _REG_FAMILIES.get(dst, (dst,))
+            if i.mnemonic.startswith("cmov") and len(i.operands) > 1 and i.operands[1].type == X86_OP_REG:
+                # cmov conditionally overwrites dst with src: keep tracking dst AND start tracking src.
+                src = i.reg_name(i.operands[1].reg)
+                wanted.update(_REG_FAMILIES.get(src, (src,)))
+            elif i.mnemonic == "mov" and len(i.operands) > 1 and i.operands[1].type == X86_OP_IMM:
+                ids.add(i.address)
+                wanted.difference_update(fam)
+            elif i.mnemonic == "lea" and len(i.operands) > 1 and i.operands[1].type == X86_OP_MEM:
+                disp = i.operands[1].mem.disp & 0xFFFFFFFF
+                if 0x400000 <= disp < MENU_MAX_IMG:
+                    ids.add(i.address)
+                wanted.difference_update(fam)
+            elif i.mnemonic == "mov" and len(i.operands) > 1 and i.operands[1].type == X86_OP_REG:
+                src = i.reg_name(i.operands[1].reg)
+                wanted.difference_update(fam)
+                wanted.update(_REG_FAMILIES.get(src, (src,)))
+            else:
+                wanted.difference_update(fam)
+
     for t in thunks:
         for a in callers.get(t, []):
-            idx = addr2idx[a]
-            for k in range(idx - 1, max(0, idx - 60), -1):
-                i = insns[k]
-                if i.mnemonic in ("ret", "jmp") or i.mnemonic.startswith("call"):
-                    break
-                if i.operands and i.operands[0].type == X86_OP_REG and i.reg_name(i.operands[0].reg) in ("edi", "rdi"):
-                    if i.mnemonic == "mov" and len(i.operands) > 1 and i.operands[1].type == X86_OP_IMM:
-                        ids.add(i.address)
-                    elif i.mnemonic == "lea" and len(i.operands) > 1 and i.operands[1].type == X86_OP_MEM:
-                        disp = i.operands[1].mem.disp & 0xFFFFFFFF
-                        if 0x400000 <= disp < MENU_MAX_IMG:
-                            ids.add(i.address)
-                    break
+            trace_reg_back(addr2idx[a], ("rdi", "edi"))
+    for h, regs in MENU_ID_ARG_HELPERS.items():
+        for a in callers.get(h, []):
+            trace_reg_back(addr2idx[a], regs)
     return ids
+
+
+def _bt_mask_insns(insns):
+    """mov reg, imm32 instructions whose immediate is a switch bitmask consumed by `bt reg, ...`."""
+    from capstone.x86_const import X86_OP_IMM, X86_OP_REG
+    masks = set()
+    for idx, ins in enumerate(insns):
+        if ins.mnemonic != "bt" or not ins.operands or ins.operands[0].type != X86_OP_REG:
+            continue
+        reg = ins.reg_name(ins.operands[0].reg)
+        fam = _REG_FAMILIES.get(reg, (reg,))
+        for k in range(idx - 1, max(0, idx - 8), -1):
+            p = insns[k]
+            if p.mnemonic in ("ret", "jmp") or p.mnemonic.startswith("call"):
+                break
+            if p.operands and p.operands[0].type == X86_OP_REG and p.reg_name(p.operands[0].reg) in fam:
+                if p.mnemonic == "mov" and len(p.operands) > 1 and p.operands[1].type == X86_OP_IMM:
+                    masks.add(p.address)
+                break
+    return masks
+
 
 def _menu_rebase(d, slide, plan=None):
     from capstone import Cs, CS_ARCH_X86, CS_MODE_64
@@ -365,20 +488,19 @@ def _menu_rebase(d, slide, plan=None):
     code = bytes(d[MENU_TEXT_OFF:MENU_TEXT_OFF + MENU_TEXT_SIZE])
     md = Cs(CS_ARCH_X86, CS_MODE_64); md.detail = True
     insns = list(md.disasm(code, 0))
-    # instruction addresses of every mov edi/rdi,<id> that feed the 0x88acd wrapper (directly or through its
-    # thunks): ids are game offsets - the wrapper adds the 14.23 base itself - so they must NOT get +slide.
+    # instruction addresses of every mov/lea <id> that feeds the 0x88acd wrapper or 0x89179 resolver
+    # (directly, via thunks, cmov*, or non-rdi helper args): they must NOT get +slide.
     id_insns = _wrapper_id_insns(insns)
+    bt_masks = _bt_mask_insns(insns)
     patched = 0
     for ins in insns:
-        if ins.address in MENU_HASH_KEEP:
+        if ins.address in MENU_HASH_KEEP or ins.address in id_insns or ins.address in bt_masks:
             continue
         for op in ins.operands:
             neg = False
             if op.type == X86_OP_IMM:
                 v = op.imm & 0xFFFFFFFFFFFFFFFF
                 if not (0x400000 <= v < 0x10000000):
-                    continue
-                if ins.address in id_insns:
                     continue
                 foff = MENU_TEXT_OFF + ins.address + ins.imm_offset
                 sz = ins.imm_size
@@ -423,11 +545,12 @@ def _menu_rebase(d, slide, plan=None):
 # --- menu static-data game pointers (not code): the 00:33 crash was menu 0xa5d7 dereferencing
 # table 0x165970 -> 0xdb96d10 (a 13.60 address that never got +slide). These tables live in the
 # menu's .data.rel.ro / .rodata; the hash/id constants that share the same numeric range must NOT be slid.
+# Note: tables 0x12eea0..0x12eeb8 (indexed at 0x67798) and 0x168cf0..0x168d00 (indexed at 0x67945)
+# hold 0x88acd native wrapper IDs (called via thunk 0x89dc1 -> 0x89240 -> 0x88acd), NOT direct
+# addresses, so they must stay un-slid to avoid double-adding the slide.
 MENU_DATA_QWORDS = {
     0x165970: 0xdb96d10, 0x165978: 0xdb96d14, 0x165980: 0xdb96d4c,   # read at 0xa5c2 (crash site)
     0x166290: 0xa78d3b8, 0x166298: 0xa78d418, 0x1662a0: 0xa78d4d8,   # pointer table compared at 0xc05f3
-    0x168cf0: 0x6d9aa50, 0x168cf8: 0x6d9ab30, 0x168d00: 0x6da1600,   # indexed at 0x67945
-    0x12eea0: 0x6d94ae0, 0x12eea8: 0x6d921c0, 0x12eeb0: 0x6d9b0c0, 0x12eeb8: 0x6d9d9a0,  # table at 0x67798
     0x12f1a0: 0xe086f00, 0x12f1a8: 0xe7be220, 0x12f1b0: 0xafab49c, 0x12f1b8: 0xafab4a0,  # table at 0x7150c
     0x15eff0: 0x41f230, 0x15eff8: 0xa2f170, 0x15f000: 0x4788d0, 0x15f008: 0x4226d0, 0x15f010: 0x4789c0,  # fn table at 0xafce4
 }
